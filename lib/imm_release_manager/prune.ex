@@ -16,7 +16,7 @@ defmodule ImmReleaseManager.Prune do
     apps = Index.apps(all, shared, components ++ shared)
     index = Index.modules(all)
     # Modules config/runtime.exs calls run at every boot, so they count as named
-    config = components |> Enum.flat_map(&Application.get_all_env/1) |> atoms() |> MapSet.new() |> MapSet.union(MapSet.new(runtime_calls))
+    config = components |> Enum.flat_map(&module_config/1) |> atoms() |> MapSet.new() |> MapSet.union(MapSet.new(runtime_calls))
     starts = for app <- shared, module = apps[app].mod, module != nil, do: {app, module, Children.of(module)}
     # This library starts the components, so it is in every release
     {kept, included, children} = settle(index, apps, [:imm_release_manager | components], config, starts, MapSet.new())
@@ -45,8 +45,9 @@ defmodule ImmReleaseManager.Prune do
 
   # Kept children name more code, which may name more children: repeat until nothing changes
   defp settle(index, apps, components, config, starts, roots) do
-    {kept, included} = Shake.run(index, apps, components, MapSet.to_list(roots) ++ shared_named(apps, config))
-    named = index |> Shake.named(apps, kept) |> MapSet.union(config)
+    {kept, included} = Shake.run(index, apps, components, MapSet.to_list(roots) ++ shared_named(apps, config) ++ start_calls(index, starts))
+    # A child is kept when the components' own code or config names it, not a package
+    named = index |> Shake.named_by_umbrella(apps, kept) |> MapSet.union(config)
 
     children =
       for {app, _, {:ok, all}} <- starts, app in included, child <- all, Enum.any?(aliases(child), &MapSet.member?(named, &1)), do: child
@@ -56,6 +57,10 @@ defmodule ImmReleaseManager.Prune do
     next = MapSet.new(Enum.flat_map(children, &aliases/1) ++ unread)
     if next == roots, do: {kept, included, children}, else: settle(index, apps, components, config, starts, next)
   end
+
+  # What a shared Application calls while building its children (`ImmQueue.children([...])`)
+  # runs at every boot, unlike the children it lists
+  defp start_calls(index, starts), do: for({_, module, _} <- starts, call <- index[module].calls, call != module, do: call)
 
   # `config :shop_web, ..., render_errors: [formats: [json: Shop.ErrorJSON]]`: shared modules
   # a component's config names are kept
@@ -82,8 +87,17 @@ defmodule ImmReleaseManager.Prune do
     Enum.uniq(calls)
   end
 
+  @doc """
+  The config a component's code reads at runtime: values under module keys
+  (`config :app, MyApp.Endpoint, pubsub_server: MyApp.PubSub`). Settings such as
+  `ecto_repos:` or `generators:` serve Mix tasks, so they keep nothing in a release.
+  """
+  def module_config(app), do: for({key, value} <- Application.get_all_env(app), alias?(key), do: value)
+
+  defp alias?(atom), do: atom |> Atom.to_string() |> String.starts_with?("Elixir.")
+
   # Module names only: `:ignore` or `:name` in a child's options name nothing
-  defp aliases(child), do: child |> atoms() |> Enum.filter(&String.starts_with?(Atom.to_string(&1), "Elixir."))
+  defp aliases(child), do: child |> atoms() |> Enum.filter(&alias?/1)
 
   defp atoms(atom) when is_atom(atom), do: [atom]
   defp atoms(term) when is_tuple(term), do: term |> Tuple.to_list() |> atoms()

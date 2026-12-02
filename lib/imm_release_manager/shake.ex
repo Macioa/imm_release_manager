@@ -32,6 +32,12 @@ defmodule ImmReleaseManager.Shake do
   """
   def named(index, apps, kept), do: kept |> naming(apps) |> Enum.flat_map(&refs(index, &1)) |> MapSet.new()
 
+  @doc "Every atom kept umbrella code (components and shared apps) names. Packages naming a module keep no child."
+  def named_by_umbrella(index, apps, kept, owners \\ nil) do
+    owners = owners || for({app, %{modules: modules}} <- apps, module <- modules, into: %{}, do: {module, app})
+    kept |> naming(apps) |> Enum.filter(&umbrella?(apps, owners[&1])) |> Enum.flat_map(&refs(index, &1)) |> MapSet.new()
+  end
+
   defp naming(kept, apps), do: Enum.reject(kept, &(&1 in started_modules(apps) or mix_task?(&1)))
 
   defp started_modules(apps), do: for({_, %{shared: true, mod: module}} <- apps, module != nil, do: module)

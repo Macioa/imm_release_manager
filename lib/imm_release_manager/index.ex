@@ -4,6 +4,7 @@ defmodule ImmReleaseManager.Index do
 
     * `refs` - every atom in a module's code, literals included (aliases, `plug MyRouter`,
       `{Controller, :action}` route data). A module no kept code names is never reached.
+    * `calls` - modules the code calls (a subset of `refs`)
     * `impl_for` - the struct a protocol implementation is for
   """
 
@@ -34,8 +35,13 @@ defmodule ImmReleaseManager.Index do
 
   def info(module) do
     path = :code.which(module)
-    {:ok, {_, [exports: exports]}} = :beam_lib.chunks(path, [:exports])
-    %{refs: refs(path), impl_for: if({:__impl__, 1} in exports, do: module.__impl__(:for))}
+    {:ok, {_, [exports: exports, imports: imports]}} = :beam_lib.chunks(path, [:exports, :imports])
+
+    %{
+      refs: refs(path),
+      calls: imports |> Enum.map(&elem(&1, 0)) |> Enum.uniq(),
+      impl_for: if({:__impl__, 1} in exports, do: module.__impl__(:for))
+    }
   end
 
   # Debug info holds literals too. Without it (some Erlang packages), the atom table still holds every call.
