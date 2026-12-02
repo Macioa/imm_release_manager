@@ -1,0 +1,19 @@
+# ImmReleaseManager
+
+> Elixir library. Components (apis, workers, queues, uis) are declared once in config.exs. `mix phx.server` runs them all. `mix release -- a b` builds a release with only those components' code and dependencies.
+
+## Rules
+
+- The host declares only: the dependency, `aliases: [release: "imm.release"]` in mix.exs, and `config :imm_release_manager, components:` in config.exs.
+- Never add a `releases:` list, Burrito steps, a Bandit child or an Application module to the host for components. The library does it.
+- A component's packages go in its `deps:`, never in the host mix.exs.
+- Code used by one component goes under that component's `paths:`. Shared code goes outside every component's `paths`, and must not use a component's packages.
+- In runtime.exs, read a component's settings inside `if ImmReleaseManager.active?(:name)`.
+- Choose components at runtime with `ACTIVE_COMPONENTS=a,b`. Never edit config to switch.
+- If a build fails with "call code that is not in this build", add the package to the component's `deps`, add the other component to `requires`, or move the shared code.
+
+## Docs
+
+- [README](README.md)
+- [How it works](docs/how_it_works.md)
+- [Testing](docs/testing.md)

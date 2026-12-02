@@ -1,0 +1,6 @@
+/_build/
+/deps/
+/examples/*/_build/
+/examples/*/deps/
+/tmp/
+erl_crash.dump
