@@ -54,6 +54,12 @@ skipped with a warning.
 
 ## Limits
 
+- **`config/runtime.exs` runs in every release**, so shared modules it calls
+  (`MyApp.Keys.pull(...)`) are kept. Modules it only mentions (`config :my_app, MyApp.Repo, ...`)
+  don't count. Guard settings for code a release may not hold with `Code.ensure_loaded?/1`:
+  `if Code.ensure_loaded?(MyApp.Repo), do: ...` reads `DATABASE_URL` only in releases with the Repo.
+- **Clustering processes nothing names are dropped from component releases**, such as
+  `Cluster.Supervisor` (libcluster) or DNSCluster. Start them from a component that should cluster.
 - **Code reached only by name at runtime is invisible to the index.** For example,
   `apply(String.to_atom("Elixir.Shop.X"), ...)`, or a module named only in a config file
   of another app. A component's own config is read, so modules named there are kept.

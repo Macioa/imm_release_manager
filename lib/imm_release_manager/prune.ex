@@ -11,11 +11,12 @@ defmodule ImmReleaseManager.Prune do
   alias ImmReleaseManager.{Children, Index, Shake}
 
   @doc "Returns `%{shared_modules_dropped: [module], packages_dropped: [app], children_dropped: [module]}`."
-  def run(components, shared, dep_apps) do
+  def run(components, shared, dep_apps, runtime_calls \\ runtime_calls()) do
     all = components ++ shared ++ dep_apps
     apps = Index.apps(all, shared, components ++ shared)
     index = Index.modules(all)
-    config = components |> Enum.flat_map(&Application.get_all_env/1) |> atoms() |> MapSet.new()
+    # Modules config/runtime.exs calls run at every boot, so they count as named
+    config = components |> Enum.flat_map(&Application.get_all_env/1) |> atoms() |> MapSet.new() |> MapSet.union(MapSet.new(runtime_calls))
     starts = for app <- shared, module = apps[app].mod, module != nil, do: {app, module, Children.of(module)}
     # This library starts the components, so it is in every release
     {kept, included, children} = settle(index, apps, [:imm_release_manager | components], config, starts, MapSet.new())
@@ -60,6 +61,26 @@ defmodule ImmReleaseManager.Prune do
   # a component's config names are kept
   defp shared_named(apps, config),
     do: for({_app, %{shared: true, modules: modules}} <- apps, module <- modules, MapSet.member?(config, module), do: module)
+
+  @doc """
+  Modules `config/runtime.exs` calls, such as `MyApp.Keys.pull(...)`. A module it only
+  mentions (`config :my_app, MyApp.Repo, ...`, `Code.ensure_loaded?(MyApp.Repo)`) is not called.
+  """
+  def runtime_calls(path \\ Path.join(Path.dirname(Mix.Project.config()[:config_path]), "runtime.exs")) do
+    if File.regular?(path), do: path |> File.read!() |> calls(), else: []
+  end
+
+  def calls(source) do
+    {_, calls} =
+      source
+      |> Code.string_to_quoted!()
+      |> Macro.prewalk([], fn
+        {{:., _, [{:__aliases__, _, parts}, _fun]}, _, _} = node, acc when is_list(parts) -> {node, [Module.concat(parts) | acc]}
+        node, acc -> {node, acc}
+      end)
+
+    Enum.uniq(calls)
+  end
 
   # Module names only: `:ignore` or `:name` in a child's options name nothing
   defp aliases(child), do: child |> atoms() |> Enum.filter(&String.starts_with?(Atom.to_string(&1), "Elixir."))
