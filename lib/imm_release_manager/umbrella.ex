@@ -1,10 +1,13 @@
 defmodule ImmReleaseManager.Umbrella do
   @moduledoc """
-  Finds the components. Every umbrella app is one, except the shared apps: those other
-  umbrella apps depend on (`in_umbrella: true`). Nothing is declared.
+  Finds the components.
 
-  Components can be named in full (`my_app_api1`) or without the prefix all umbrella
-  apps share (`api1`).
+  Declared, when `config :imm_release_manager, components: [name: :umbrella_app, ...]`
+  is set: each name is a component, made of that umbrella app.
+
+  Otherwise found: every umbrella app is one, except the shared apps other umbrella apps
+  depend on (`in_umbrella: true`). They can be named in full (`my_app_api1`) or without
+  the prefix all umbrella apps share (`api1`).
   """
 
   @doc "`%{app => [umbrella apps it depends on]}`."
@@ -15,19 +18,42 @@ defmodule ImmReleaseManager.Umbrella do
 
   defp umbrella_deps(deps), do: for({name, opts} <- deps || [], is_list(opts), opts[:in_umbrella], do: name)
 
-  @doc "Apps no other umbrella app depends on."
-  def components(apps) do
+  @doc "The declared components' apps, in declaration order, or the apps no other umbrella app depends on."
+  def components(apps, declared \\ declared()) do
+    case declared do
+      [] -> found(apps)
+      declared -> Enum.map(declared, fn {name, app} -> check_app!(apps, name, app) end)
+    end
+  end
+
+  defp found(apps) do
     shared = apps |> Map.values() |> List.flatten() |> MapSet.new()
     apps |> Map.keys() |> Enum.reject(&MapSet.member?(shared, &1)) |> Enum.sort()
   end
+
+  defp check_app!(apps, name, app) do
+    if Map.has_key?(apps, app),
+      do: app,
+      else: Mix.raise("Component #{name} names #{inspect(app)}, which is not an umbrella app: #{inspect(Map.keys(apps))}")
+  end
+
+  @doc "`config :imm_release_manager, components:`, `[]` when not declared."
+  def declared, do: Application.get_env(:imm_release_manager, :components, [])
 
   @doc "The shared umbrella apps the components need, through every level."
   def shared(apps, components), do: components |> Enum.flat_map(&needs(apps, &1)) |> Enum.uniq() |> Kernel.--(components)
 
   defp needs(apps, app), do: Map.get(apps, app, []) |> Enum.flat_map(&[&1 | needs(apps, &1)])
 
-  @doc "`api1` for `my_app_api1` when every umbrella app starts with `my_app_`."
-  def short_name(app, all_apps) do
+  @doc "The component's name: its declared name, or `api1` for `my_app_api1` when every umbrella app starts with `my_app_`."
+  def short_name(app, all_apps, declared \\ declared()) do
+    case Enum.find(declared, &(elem(&1, 1) == app)) do
+      {name, _} -> Atom.to_string(name)
+      nil -> found_name(app, all_apps)
+    end
+  end
+
+  defp found_name(app, all_apps) do
     prefix = prefix(all_apps)
     name = Atom.to_string(app)
     if prefix != "" and name != prefix and String.starts_with?(name, prefix), do: String.replace_prefix(name, prefix, ""), else: name
@@ -43,7 +69,7 @@ defmodule ImmReleaseManager.Umbrella do
     |> then(&if(length(all_apps) > 1, do: &1, else: ""))
   end
 
-  @doc "The component a full or short name means."
+  @doc "The component a name or app name means."
   def find!(components, all_apps, name) do
     Enum.find(components, &(Atom.to_string(&1) == name or short_name(&1, all_apps) == name)) ||
       Mix.raise("Unknown component #{inspect(name)}. Components: #{Enum.map_join(components, ", ", &short_name(&1, all_apps))}")

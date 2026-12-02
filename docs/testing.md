@@ -27,5 +27,6 @@ Phoenix.PubSub and DNSCluster.
 | Each API serves from its shaken release | integration "api1 serves", "web serves" |
 | ACTIVE_COMPONENTS runs part of a release | integration, `selection_test` |
 | Components are found with no declaration | `selection_test` "components are the umbrella apps..." |
+| Declared components and names replace the found ones | `selection_test` "declared components..."; checked by hand in market_umbrella |
 
 Not covered: running a Burrito binary, because the test machine has no `zig`.

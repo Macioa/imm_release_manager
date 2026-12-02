@@ -4,7 +4,7 @@
 
 ## Rules
 
-- Never declare components, their packages or their children: add a component by adding an umbrella app. Its deps go in its own mix.exs, and its processes in its own Application.
+- A component is an umbrella app. Optionally name it in `config :imm_release_manager, components: [name: :app]`. Never list its packages or children: its deps go in its own mix.exs, its processes in its own Application.
 - The root mix.exs needs only `{:imm_release_manager, ...}` and `aliases: [release: "imm.release"]`. Never write a `releases:` list.
 - Put code several components use in a shared umbrella app. Tree shaking keeps only what each component reaches, so shared apps may grow freely.
 - Don't reach shared modules only through runtime-built names (`String.to_atom`): tree shaking cannot see them.

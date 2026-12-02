@@ -22,18 +22,36 @@ worker runs on the server today and as a minimal cloud job tomorrow, from the sa
 
 ## Declaration
 
-There is no component declaration. Add this to the umbrella's root `mix.exs`:
+Add this to the umbrella's root `mix.exs`:
 
 ```elixir
 defp deps, do: [{:imm_release_manager, github: "Macioa/imm_release_manager"}]
 defp aliases, do: [release: "imm.release"]
 ```
 
+Then name the components in `config/config.exs`, one line each:
+
+```elixir
+config :imm_release_manager,
+  components: [
+    products: :market_web,
+    orders: :market_orders,
+    scraper: :market_scraper,
+    tokens: :market_tokens,
+    pipeline: :market_pipeline
+  ]
+```
+
+`mix release products`, `mix release -- scraper tokens` and `ACTIVE_COMPONENTS=pipeline`
+use these names. The list is optional. Without it, every umbrella app no other one
+depends on is a component, named without the prefix all apps share (`market_orders` is
+`orders`).
+
 The library works out the rest:
 
 | What | How |
 |---|---|
-| The components | Every umbrella app that no other umbrella app depends on |
+| The components | The declared ones, or every umbrella app that no other umbrella app depends on |
 | The shared code | The umbrella apps the components depend on (`in_umbrella: true`) |
 | Names | `my_app_api1` can be called `api1`, because every app shares the `my_app_` prefix |
 | A component's code | All of its own modules |
@@ -41,9 +59,9 @@ The library works out the rest:
 | Packages to keep | Packages kept code names, and what they require. A package's optional integrations (Plug naming Phoenix) only count when an umbrella app in the build declares that package |
 | What to start | Each component's own Application, as usual. A shared app's Application starts only the children kept code names: the Repo for a worker that queries, `Shop.PubSub` for the web |
 
-Components, packages and children are never listed anywhere a second time.
+A component is one line. Its code, packages and processes are never listed.
 
-## Tree shaking
+## (Technically not) Tree Shaking
 
 The shared app `shop` is the core `mix phx.new --umbrella` makes. Its Application starts
 a Repo (Ecto, SQLite), Phoenix.PubSub and DNSCluster. `api1` and `web` both use

@@ -32,6 +32,19 @@ defmodule ImmReleaseManager.SelectionTest do
     assert Umbrella.short_name(:billing, [:billing, :shop_web]) == "billing"
   end
 
+  test "declared components replace the found ones, under their declared names" do
+    apps = %{shop: [], shop_web: [:shop], shop_api1: [:shop], shop_worker_a: [:shop]}
+    declared = [products: :shop_web, worker: :shop_worker_a]
+    assert Umbrella.components(apps, declared) == [:shop_web, :shop_worker_a]
+    assert Umbrella.short_name(:shop_web, Map.keys(apps), declared) == "products"
+    assert Selection.matches?(:shop_web, "products", declared)
+    refute Selection.matches?(:shop_web, "worker", declared)
+  end
+
+  test "a declared component must be an umbrella app" do
+    assert_raise Mix.Error, ~r/Component api names :shop_api9/, fn -> Umbrella.components(%{shop: []}, api: :shop_api9) end
+  end
+
   test "active? reads the release's plan and ACTIVE_COMPONENTS" do
     assert ImmReleaseManager.active?(:web, %{})
     refute ImmReleaseManager.active?(:web, %{"ACTIVE_COMPONENTS" => "worker_a"})
