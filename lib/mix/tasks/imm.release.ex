@@ -43,8 +43,10 @@ defmodule Mix.Tasks.Imm.Release do
     env = System.get_env("MIX_ENV") || "prod"
     Mix.shell().info("imm.release: #{name || app} with #{inspect(selected)} (MIX_ENV=#{env})")
 
+    # Listeners such as Phoenix.CodeReloader serve development, and a build without
+    # that component does not have their package
     status =
-      Mix.shell().cmd(Enum.join(["mix imm.release.assemble #{name || app}" | release_args], " "),
+      Mix.shell().cmd(Enum.join(["mix do deps.loadpaths --no-listeners + imm.release.assemble #{name || app}" | release_args], " "),
         env: [{"MIX_ENV", env}, {"IMM_RELEASE_COMPONENTS", Enum.join(selected, ",")}] ++ build_path(env, name)
       )
 

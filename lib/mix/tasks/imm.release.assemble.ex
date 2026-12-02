@@ -14,7 +14,9 @@ defmodule Mix.Tasks.Imm.Release.Assemble do
 
     Mix.ProjectStack.merge_config(
       elixirc_paths: Build.elixirc_paths(config[:elixirc_paths], components, selected),
-      releases: [{String.to_atom(name), Build.release(components, selected, burrito)}]
+      releases: [{String.to_atom(name), Build.release(components, selected, burrito)}],
+      # `compilers: [:phoenix_live_view | ...]` may name a package this build does not have
+      compilers: Enum.filter(config[:compilers] || Mix.compilers(), &Mix.Task.get("compile.#{&1}"))
     )
 
     Mix.Task.run("compile", [])

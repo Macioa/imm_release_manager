@@ -29,7 +29,7 @@ For `mix release worker`:
 
 1. The task expands `worker` with what it requires and names the release
    (`worker`, `api__worker`).
-2. It starts a new Mix process with these settings:
+2. It starts a new Mix process, with listeners off, and these settings:
    - `MIX_ENV=prod`, unless MIX_ENV is set
    - `IMM_RELEASE_COMPONENTS`
    - `MIX_BUILD_PATH=_build/prod-worker`
@@ -55,7 +55,6 @@ full server's.
 - Shared code, meaning code in no component's `paths`, is in every build. If it
   uses a component's package, the check fails that build. Move it into the
   component's `paths`.
-- `mix.exs` options that name a component's package (for example
-  `listeners: [Phoenix.CodeReloader]`) must not apply to builds without it. Keep them
-  under `if Mix.env() == :dev`.
+- Component builds start no Mix listeners (`listeners: [Phoenix.CodeReloader]` is for
+  development) and skip `compilers:` whose package is not in the build.
 - Release names use `__` between components, so component names must not contain `__`.

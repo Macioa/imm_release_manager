@@ -29,5 +29,9 @@ cd ../imm_dep_manager && mix test
 | Api refuses to boot without its secret | integration "refuses to boot" |
 | Worker code that uses an undeclared package fails its build | integration "fails the worker build", `check_test` |
 
-Not covered: running a Burrito binary, because the test machine has no `zig`. A
-Phoenix host app is not covered either. The demo's api uses Plug and Bandit directly.
+Not covered: running a Burrito binary, because the test machine has no `zig`.
+
+A Phoenix host was checked by hand in `imm_release_phx_sample`, a stock `mix phx.new`
+app. `mix phx.server` runs both components. The worker release holds no Phoenix,
+Plug, Bandit or Telemetry code: its `lib/` is 9.8 MB, against 27 MB for the full server.
+The worker boots without `SECRET_KEY_BASE`, and the api serves `/api/health`.
