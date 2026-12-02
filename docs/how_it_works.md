@@ -1,60 +1,55 @@
 # How it works
 
-One declaration, `config :imm_release_manager, components:`, drives three things.
+## Server
 
-## 1. Dependencies (imm_dep_manager)
+Mix starts every umbrella app, so `mix phx.server` runs every component. Each one is
+started by its own Application, as in any umbrella.
 
-Mix loads the app's config before it evaluates `imm_dep_manager`'s `mix.exs`. That
-file declares each component's `deps`, plus `bandit` for `http` components and
-`burrito` when configured. It declares them all with `runtime: false`, so no
-package is started or released unless a component needs it.
+## A component release (`mix release api1`)
 
-`IMM_RELEASE_COMPONENTS=worker,core` limits the declared packages to those
-components. Queues with a `component:` key are limited the same way. When the
-variable is unset, every component's packages are declared, as before.
-
-## 2. Runtime
-
-`ImmReleaseManager.Application` runs first:
-
-1. It picks the active components: `ACTIVE_COMPONENTS`, then the release name,
-   then the defaults. Each one brings what it `requires`.
-2. It starts those components' dependency applications.
-3. It starts one supervisor per component, holding its `children` and its Bandit
-   `http` child.
-
-## 3. Builds (`mix release` → `mix imm.release`)
-
-For `mix release worker`:
-
-1. The task expands `worker` with what it requires and names the release
-   (`worker`, `api__worker`).
-2. It starts a new Mix process, with listeners off, and these settings:
+1. `mix imm.release` reads the umbrella:
+   - The components are the apps nothing depends on.
+   - The shared apps are the ones the selected components depend on.
+2. It starts a new Mix process for the build, with these settings:
    - `MIX_ENV=prod`, unless MIX_ENV is set
-   - `IMM_RELEASE_COMPONENTS`
-   - `MIX_BUILD_PATH=_build/prod-worker`
-   A new process is needed because dependencies are resolved when Mix starts.
-3. In that process, `mix imm.release.assemble`:
-   - sets `elixirc_paths` to the app's paths without the `paths` of the components
-     that are left out
-   - sets the release: the selected components' packages loaded, and
-     `[:assemble]` steps (plus `Burrito.wrap/1`)
-   - compiles, then checks the compiled modules. If any of them calls a module
-     missing from this build, the build fails with the list.
-   - runs Mix's own `release` task
+   - its own build directory, `_build/prod-api1`. Tree shaking deletes code from it,
+     so the server's `_build/prod` is never touched
+   - Mix listeners off. `Phoenix.CodeReloader` is for development.
+3. That process compiles. It then indexes every compiled module of the components, the
+   shared apps and the packages. A module's references are every atom in its debug
+   info, literals included: aliases, `plug MyRouter`, route tuples.
+4. Tree shaking (`ImmReleaseManager.Shake`) starts from the component's apps and repeats
+   until nothing changes:
+   - a component's modules are kept, and so are all modules of an included package
+     (except protocol implementations for structs nothing keeps)
+   - a shared app keeps its Application module, the modules kept code names, and
+     protocol implementations for its kept structs
+   - a package is included when kept code names one of its modules, or when an included
+     package requires it
+5. The build directory is pruned. Dropped shared modules are deleted. Each shared app's
+   .app lists only its kept modules and packages. Packages nobody reached are deleted.
+6. The release is defined and built:
+   - the components are loaded
+   - `imm_release_manager` starts them at boot
+   - a file in the release records which components it holds
 
-The other components' packages are never fetched into this build, never compiled
-and never released. Their code is never compiled either. `_build/prod` stays the
-full server's.
+## A release at boot
+
+`ImmReleaseManager.Application` reads which components the release holds. It starts
+all of them, or only those in `ACTIVE_COMPONENTS`. A name the release does not hold is
+skipped with a warning.
 
 ## Limits
 
-- `imm_release_manager` sets those Mix settings with `Mix.ProjectStack.merge_config/1`.
-  That function is not documented, so it may change with a new Elixir version. The
-  integration tests cover it.
-- Shared code, meaning code in no component's `paths`, is in every build. If it
-  uses a component's package, the check fails that build. Move it into the
-  component's `paths`.
-- Component builds start no Mix listeners (`listeners: [Phoenix.CodeReloader]` is for
-  development) and skip `compilers:` whose package is not in the build.
-- Release names use `__` between components, so component names must not contain `__`.
+- **Code reached only by name at runtime is invisible to the index.** For example,
+  `apply(String.to_atom("Elixir.Shop.X"), ...)`, or a module named only in a config file
+  of another app. A component's own config is read, so modules named there are kept.
+- **A shared app's Application module and what it starts are in every build that uses
+  that app.** The core app of `phx.new --umbrella` starts Phoenix.PubSub and DNSCluster,
+  so `phoenix_pubsub` and `dns_cluster` ship with every component that uses the core.
+  Start such processes from the components that need them to shake them too.
+- Packages are kept whole. Tree shaking works on modules inside shared apps, and on whole
+  packages.
+- The release definition is set with `Mix.ProjectStack.merge_config/1`. That function is
+  not documented, so it may change with a new Elixir version. The integration tests
+  cover it.

@@ -1,51 +1,40 @@
 defmodule ImmReleaseManager.SelectionTest do
   use ExUnit.Case, async: true
   import ExUnit.CaptureLog
-  import ImmReleaseManager.TestComponents
-  alias ImmReleaseManager.Selection
+  alias ImmReleaseManager.{Selection, Umbrella}
 
-  test "no overrides runs every default component" do
-    assert Selection.active(components(), %{}) == [:core, :api, :worker]
+  @built [:shop_api1, :shop_web, :shop_worker_a]
+
+  test "without ACTIVE_COMPONENTS every component of the release runs" do
+    assert Selection.active(@built, %{}) == @built
+    assert Selection.active(@built, %{"ACTIVE_COMPONENTS" => ""}) == @built
   end
 
-  test "the full server release name runs the defaults" do
-    assert Selection.active(components(), %{"RELEASE_NAME" => "my_app"}) == [:core, :api, :worker]
+  test "ACTIVE_COMPONENTS takes short or full names" do
+    assert Selection.active(@built, %{"ACTIVE_COMPONENTS" => "api1, shop_worker_a"}) == [:shop_api1, :shop_worker_a]
   end
 
-  test "ACTIVE_COMPONENTS runs only those, with what they require" do
-    assert Selection.active(components(), %{"ACTIVE_COMPONENTS" => "worker"}) == [:core, :worker]
-    assert Selection.active(components(), %{"ACTIVE_COMPONENTS" => "scheduler, api"}) == [:core, :api, :scheduler]
+  test "a component the release does not hold is skipped with a warning" do
+    log = capture_log(fn -> assert Selection.active([:shop_worker_a], %{"ACTIVE_COMPONENTS" => "api1,worker_a"}) == [:shop_worker_a] end)
+    assert log =~ "api1 is not in this release"
   end
 
-  test "an empty ACTIVE_COMPONENTS is ignored" do
-    assert Selection.active(components(), %{"ACTIVE_COMPONENTS" => ""}) == [:core, :api, :worker]
+  test "components are the umbrella apps nothing else depends on" do
+    apps = %{shop: [], shop_web: [:shop], shop_api1: [:shop], shop_worker_a: [:shop], shop_worker_b: []}
+    assert Umbrella.components(apps) == [:shop_api1, :shop_web, :shop_worker_a, :shop_worker_b]
+    assert Umbrella.shared(apps, [:shop_api1]) == [:shop]
+    assert Umbrella.shared(apps, [:shop_worker_b]) == []
   end
 
-  test "a component release runs only its components" do
-    assert Selection.active(components(), %{"RELEASE_NAME" => "worker"}) == [:core, :worker]
-    assert Selection.active(components(), %{"RELEASE_NAME" => "api__scheduler"}) == [:core, :api, :scheduler]
+  test "short names drop the prefix every umbrella app shares" do
+    all = [:shop, :shop_web, :shop_api1, :shop_worker_a]
+    assert Enum.map(all, &Umbrella.short_name(&1, all)) == ["shop", "web", "api1", "worker_a"]
+    assert Umbrella.short_name(:billing, [:billing, :shop_web]) == "billing"
   end
 
-  test "ACTIVE_COMPONENTS wins over RELEASE_NAME, within what the release holds" do
-    env = %{"RELEASE_NAME" => "api__worker", "ACTIVE_COMPONENTS" => "worker"}
-    assert Selection.active(components(), env) == [:core, :worker]
-  end
-
-  test "a component missing from the release is skipped with a warning" do
-    env = %{"RELEASE_NAME" => "worker", "ACTIVE_COMPONENTS" => "api"}
-    log = capture_log(fn -> assert Selection.active(components(), env) == [:core] end)
-    assert log =~ "[:api] not built into this release"
-  end
-
-  test "an unknown component is an error" do
-    assert_raise ArgumentError, ~r/unknown component "apii"/, fn ->
-      Selection.active(components(), %{"ACTIVE_COMPONENTS" => "apii"})
-    end
-  end
-
-  test "release names join component names" do
-    assert Selection.release_name([:api, :worker]) == :api__worker
-    assert Selection.release_components(components(), "api__worker") == [:core, :api, :worker]
-    assert Selection.release_components(components(), "my_app") == nil
+  test "active? reads the release's plan and ACTIVE_COMPONENTS" do
+    assert ImmReleaseManager.active?(:web, %{})
+    refute ImmReleaseManager.active?(:web, %{"ACTIVE_COMPONENTS" => "worker_a"})
+    assert ImmReleaseManager.active?(:shop_worker_a, %{"ACTIVE_COMPONENTS" => "worker_a"})
   end
 end

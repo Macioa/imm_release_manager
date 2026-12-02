@@ -1,37 +1,27 @@
 # Testing
 
-Both libraries must sit side by side, for example in `~/Documents/GitHub`.
-
 ```bash
-# imm_release_manager: unit tests (fast)
-IMM_DEP_MANAGER_PATH=../imm_dep_manager mix test
-
-# imm_release_manager: builds and runs real releases of examples/demo (slow)
-IMM_DEP_MANAGER_PATH=../imm_dep_manager mix test --only integration
-
-# imm_dep_manager: package resolution, old and new settings
-cd ../imm_dep_manager && mix test
+mix test                        # unit tests: tree shaking, names, runtime selection
+mix test --only integration     # builds and runs every release of examples/umbrella (about 8 minutes)
 ```
+
+`examples/umbrella` comes from `mix phx.new shop --umbrella`. It adds a Plug API
+(`shop_api1`) and two workers (`shop_worker_a`, `shop_worker_b`) next to the Phoenix API
+(`shop_web`). They all share the core app `shop`, where each module is used by a
+different component.
 
 | Objective | Test |
 |---|---|
-| No overrides boots every default component | `application_test`, `selection_test` |
-| `ACTIVE_COMPONENTS` boots only those | `application_test`, `selection_test`, integration "narrows the full server release" |
-| A component `RELEASE_NAME` boots only that component | `application_test`, `selection_test` |
-| imm_dep_manager queue behavior is unchanged | `imm_dep_manager/test/deps_test.exs` "existing imm_queue behavior". It also passes against the old `mix.exs` |
-| Full server declares every package | `deps_test` "full server" |
-| One component declares only its packages, shared ones kept | `deps_test` "one component", "http adds bandit only" |
-| Each release has the right steps and Burrito wiring | `build_test` |
-| Worker release has no api packages and no api code | integration "release contents" |
-| Worker build never compiled the api packages | integration "never compiled" |
-| Worker boots, processes a job and exits, without api settings | integration "the worker boots" |
-| Api boots and serves its health check | integration "serves its health check" |
-| Api refuses to boot without its secret | integration "refuses to boot" |
-| Worker code that uses an undeclared package fails its build | integration "fails the worker build", `check_test` |
+| Every component runs in one VM | Checked by hand: `mix phx.server` serves both APIs and runs both workers |
+| A component release holds only the shared code it reaches | integration "tree shaking", `shake_test` |
+| ...and only the packages that code uses | integration "tree shaking", `shake_test` |
+| A protocol implementation stays with its struct | integration "web holds...", `shake_test` |
+| A package's implementation for an unused struct does not pull its package in | `shake_test` |
+| Code nobody uses is in no component release | `shake_test`, integration "the server holds everything" |
+| The server release holds everything | integration |
+| A worker boots without the web's secrets and runs its job | integration "worker_a boots" |
+| Each API serves from its shaken release | integration "api1 serves", "web serves" |
+| ACTIVE_COMPONENTS runs part of a release | integration, `selection_test` |
+| Components are found with no declaration | `selection_test` "components are the umbrella apps..." |
 
 Not covered: running a Burrito binary, because the test machine has no `zig`.
-
-A Phoenix host was checked by hand in `imm_release_phx_sample`, a stock `mix phx.new`
-app. `mix phx.server` runs both components. The worker release holds no Phoenix,
-Plug, Bandit or Telemetry code: its `lib/` is 9.8 MB, against 27 MB for the full server.
-The worker boots without `SECRET_KEY_BASE`, and the api serves `/api/health`.

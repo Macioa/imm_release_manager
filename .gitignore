@@ -1,6 +1,4 @@
-/_build/
-/deps/
-/examples/*/_build/
-/examples/*/deps/
-/tmp/
+_build/
+deps/
 erl_crash.dump
+/tmp/
