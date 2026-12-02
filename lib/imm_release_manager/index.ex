@@ -10,14 +10,20 @@ defmodule ImmReleaseManager.Index do
   @doc "`%{module => info}` for every module of the apps."
   def modules(apps), do: apps |> Enum.flat_map(&app_modules/1) |> Map.new(&{&1, info(&1)})
 
-  @doc "`%{app => %{modules, required, mod, shared}}`, read from each app's .app file."
-  def apps(apps, shared) do
+  @doc "`%{app => %{modules, required, mod, shared, umbrella}}`, read from each app's .app file."
+  def apps(apps, shared, umbrella \\ []) do
     Map.new(apps, fn app ->
       optional = Application.spec(app, :optional_applications) || []
       mod = with {module, _} <- Application.spec(app, :mod), do: module
 
       {app,
-       %{modules: app_modules(app), required: (Application.spec(app, :applications) || []) -- optional, mod: mod, shared: app in shared}}
+       %{
+         modules: app_modules(app),
+         required: (Application.spec(app, :applications) || []) -- optional,
+         mod: mod,
+         shared: app in shared,
+         umbrella: app in umbrella
+       }}
     end)
   end
 

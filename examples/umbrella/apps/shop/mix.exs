@@ -39,7 +39,9 @@ defmodule Shop.MixProject do
       {:dns_cluster, "~> 0.2.0"},
       {:phoenix_pubsub, "~> 2.4"},
       {:jason, "~> 1.4"},
-      {:nimble_totp, "~> 1.0"}
+      {:nimble_totp, "~> 1.0"},
+      {:ecto_sql, "~> 3.13"},
+      {:ecto_sqlite3, "~> 0.26"}
     ]
   end
 

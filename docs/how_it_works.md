@@ -24,10 +24,23 @@ started by its own Application, as in any umbrella.
      (except protocol implementations for structs nothing keeps)
    - a shared app keeps its Application module, the modules kept code names, and
      protocol implementations for its kept structs
-   - a package is included when kept code names one of its modules, or when an included
-     package requires it
-5. The build directory is pruned. Dropped shared modules are deleted. Each shared app's
-   .app lists only its kept modules and packages. Packages nobody reached are deleted.
+   - a package is included when umbrella code names one of its modules, or when an
+     included package requires it. When package code names another package, that's an
+     optional integration (Plug naming Phoenix). It only counts when an umbrella app in the
+     build declares that package, the way a core app declares the `postgrex` that
+     `ecto_sql` uses.
+   - Mix tasks name nothing: they are development tooling
+   - a shared app's Application module names nothing itself. Its children are evaluated
+     at build time by running a copy of its `start/2` that returns them. A child is kept
+     when kept code or the component's config names a module in its spec (`Shop.Repo`, or
+     `Shop.PubSub` in `{Phoenix.PubSub, name: Shop.PubSub}`). Kept children are shaken
+     in turn, until nothing changes.
+5. The build directory is pruned:
+   - dropped shared modules are deleted
+   - each shared app's Application module is recompiled from its debug info, so its
+     `Supervisor.start_link(children, opts)` starts only the kept children
+   - each shared app's .app lists only its kept modules and packages
+   - packages nobody reached are deleted
 6. The release is defined and built:
    - the components are loaded
    - `imm_release_manager` starts them at boot
@@ -44,10 +57,12 @@ skipped with a warning.
 - **Code reached only by name at runtime is invisible to the index.** For example,
   `apply(String.to_atom("Elixir.Shop.X"), ...)`, or a module named only in a config file
   of another app. A component's own config is read, so modules named there are kept.
-- **A shared app's Application module and what it starts are in every build that uses
-  that app.** The core app of `phx.new --umbrella` starts Phoenix.PubSub and DNSCluster,
-  so `phoenix_pubsub` and `dns_cluster` ship with every component that uses the core.
-  Start such processes from the components that need them to shake them too.
+- **A shared Application child that nothing names is dropped from component releases.**
+  For example, a background process that only the core uses, or DNSCluster. The server
+  release starts everything as usual. Start a process from the component that needs it
+  to keep it in that component's release.
+- **Children are read when a shared Application calls `Supervisor.start_link/2`.** If
+  its `start/2` does something else, everything it names is kept and nothing is shaken.
 - Packages are kept whole. Tree shaking works on modules inside shared apps, and on whole
   packages.
 - The release definition is set with `Mix.ProjectStack.merge_config/1`. That function is

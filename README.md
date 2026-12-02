@@ -38,30 +38,35 @@ The library works out the rest:
 | Names | `my_app_api1` can be called `api1`, because every app shares the `my_app_` prefix |
 | A component's code | All of its own modules |
 | Shared code to keep | Every shared module the component's code reaches, through every level, plus protocol implementations for kept structs |
-| Packages to keep | Packages that kept code reaches. Optional dependencies only count when kept code names them |
-| What to start | Each component's own Application, as usual |
+| Packages to keep | Packages kept code names, and what they require. A package's optional integrations (Plug naming Phoenix) only count when an umbrella app in the build declares that package |
+| What to start | Each component's own Application, as usual. A shared app's Application starts only the children kept code names: the Repo for a worker that queries, `Shop.PubSub` for the web |
 
 Components, packages and children are never listed anywhere a second time.
 
 ## Tree shaking
 
-`api1` and `web` both use `Shop.Format` from the shared app `shop`. Only `api1` uses
-`Shop.Pricing` and its `jason`. Only `worker_a` uses `Shop.Reports` and its
-`nimble_totp`. Nobody uses `Shop.Unused`.
+The shared app `shop` is the core `mix phx.new --umbrella` makes. Its Application starts
+a Repo (Ecto, SQLite), Phoenix.PubSub and DNSCluster. `api1` and `web` both use
+`Shop.Format`. Only `api1` uses `Shop.Pricing` and its `jason`. Only `worker_a` uses
+`Shop.Reports` and its `nimble_totp`. Only `worker_db` uses `Shop.Repo`. Nobody uses
+`Shop.Unused`.
 
 ```text
-mix release api1      shop: Application, Format, Pricing        + jason, bandit, plug
-mix release web       shop: Application, Format, Inventory      + phoenix
-mix release worker_a  shop: Application, Reports                + nimble_totp
-mix release worker_b  no shop at all                            (9.6 MB lib/)
-mix release           everything                                (27 MB lib/)
+release    shared code kept                     core children started   packages beyond the runtime                   lib/
+api1       Format, Pricing                      none                    bandit, plug, jason                           25 MB
+web        Format, Inventory (+ its impl)       Shop.PubSub             phoenix, phoenix_pubsub, bandit, plug, jason  27 MB
+worker_a   Reports                              none                    nimble_totp                                   20 MB
+worker_db  Repo, Orders, Order                  Shop.Repo               ecto, ecto_sql, ecto_sqlite3, exqlite         24 MB
+worker_b   no shared app                        -                       none                                          9.6 MB
+server     everything                           all                     everything                                    31 MB
 ```
 
 The build prints what it dropped:
 
 ```text
-imm.release: shaken out 4 shared modules [Shop, Shop.Pricing, Shop.Reports, Shop.Unused]
-imm.release: shaken out 1 packages [:nimble_totp]
+imm.release: shaken out 7 shared modules [Shop, Shop.Format, Shop.Inventory, ...]
+imm.release: shaken out 17 packages [:bandit, :dns_cluster, :phoenix, :phoenix_pubsub, ...]
+imm.release: shaken out shared Application children [DNSCluster, Phoenix.PubSub]
 ```
 
 ## Settings only one component needs

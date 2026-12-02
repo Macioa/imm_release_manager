@@ -23,9 +23,12 @@ defmodule Mix.Tasks.Imm.Release.Assemble do
   defp shake(apps, selected) do
     dep_apps = Mix.Project.deps_paths() |> Map.keys() |> Kernel.--(Map.keys(apps))
 
-    %{shared_modules_dropped: modules, packages_dropped: packages} = Prune.run(selected, Umbrella.shared(apps, selected), dep_apps)
+    %{shared_modules_dropped: modules, packages_dropped: packages, children_dropped: children} =
+      Prune.run(selected, Umbrella.shared(apps, selected), dep_apps)
+
     Mix.shell().info("imm.release: shaken out #{length(modules)} shared modules #{inspect(modules)}")
     Mix.shell().info("imm.release: shaken out #{length(packages)} packages #{inspect(Enum.sort(packages))}")
+    Mix.shell().info("imm.release: shaken out shared Application children #{inspect(children)}")
   end
 
   # Components are only loaded: ImmReleaseManager starts the active ones at boot

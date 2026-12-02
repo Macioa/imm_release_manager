@@ -1,43 +1,80 @@
 defmodule ImmReleaseManager.Prune do
   @moduledoc """
   Applies tree shaking to a component build. From the build directory it deletes the
-  shared modules and the packages the components never reach, and rewrites each shared
-  app's .app to match, so the release cannot hold them.
-  """
-  alias ImmReleaseManager.{Index, Shake}
+  shared modules and the packages the components never reach, recompiles each shared
+  app's Application module to start only the children the components use, and rewrites
+  each shared app's .app to match, so the release cannot hold the rest.
 
-  @doc "Returns `%{shared_modules_dropped: [module], packages_dropped: [app]}`."
+  A shared Application child is kept when kept code or the components' config names one
+  of the modules in its spec: `Shop.Repo`, or `Shop.PubSub` in `{Phoenix.PubSub, name: Shop.PubSub}`.
+  """
+  alias ImmReleaseManager.{Children, Index, Shake}
+
+  @doc "Returns `%{shared_modules_dropped: [module], packages_dropped: [app], children_dropped: [module]}`."
   def run(components, shared, dep_apps) do
     all = components ++ shared ++ dep_apps
-    apps = Index.apps(all, shared)
+    apps = Index.apps(all, shared, components ++ shared)
     index = Index.modules(all)
+    config = components |> Enum.flat_map(&Application.get_all_env/1) |> atoms() |> MapSet.new()
+    starts = for app <- shared, module = apps[app].mod, module != nil, do: {app, module, Children.of(module)}
     # This library starts the components, so it is in every release
-    {kept, included} = Shake.run(index, apps, [:imm_release_manager | components], config_refs(components, apps))
+    {kept, included, children} = settle(index, apps, [:imm_release_manager | components], config, starts, MapSet.new())
 
     dropped_modules = for app <- shared, module <- apps[app].modules, not MapSet.member?(kept, module), do: {app, module}
     dropped_packages = Enum.reject(dep_apps, &MapSet.member?(included, &1))
+    dropped_children = for {_, _, {:ok, all}} <- starts, child <- all, child not in children, do: Children.module(child)
 
     Enum.each(dropped_modules, fn {app, module} -> File.rm!(Path.join(ebin(app), "#{module}.beam")) end)
+
+    for {app, module, {:ok, _}} <- starts,
+        MapSet.member?(kept, module),
+        do: Children.rewrite!(module, Enum.map(children, &Children.module/1), ebin(app))
+
     Enum.each(shared, &rewrite_app_file(&1, Enum.filter(apps[&1].modules, fn m -> MapSet.member?(kept, m) end), dropped_packages))
     # Also packages left in the build directory by an older dependency list
     stale = for dir <- File.ls!(lib_dir()), String.to_atom(dir) not in all, do: String.to_atom(dir)
-    Enum.each(dropped_packages ++ stale, &File.rm_rf!(Path.join(lib_dir(), Atom.to_string(&1))))
+    Enum.each(dropped_packages ++ stale, &remove_package/1)
 
-    %{shared_modules_dropped: Enum.map(dropped_modules, &elem(&1, 1)), packages_dropped: dropped_packages}
+    %{
+      shared_modules_dropped: Enum.map(dropped_modules, &elem(&1, 1)),
+      packages_dropped: dropped_packages,
+      children_dropped: dropped_children
+    }
+  end
+
+  # Kept children name more code, which may name more children: repeat until nothing changes
+  defp settle(index, apps, components, config, starts, roots) do
+    {kept, included} = Shake.run(index, apps, components, MapSet.to_list(roots) ++ shared_named(apps, config))
+    named = index |> Shake.named(apps, kept) |> MapSet.union(config)
+
+    children =
+      for {app, _, {:ok, all}} <- starts, app in included, child <- all, Enum.any?(aliases(child), &MapSet.member?(named, &1)), do: child
+
+    # An Application module whose children cannot be read keeps everything it names
+    unread = for {app, module, :error} <- starts, app in included, ref <- index[module].refs, do: ref
+    next = MapSet.new(Enum.flat_map(children, &aliases/1) ++ unread)
+    if next == roots, do: {kept, included, children}, else: settle(index, apps, components, config, starts, next)
   end
 
   # `config :shop_web, ..., render_errors: [formats: [json: Shop.ErrorJSON]]`: shared modules
   # a component's config names are kept
-  defp config_refs(components, apps) do
-    named = components |> Enum.flat_map(&Application.get_all_env/1) |> atoms() |> MapSet.new()
-    for {_app, %{shared: true, modules: modules}} <- apps, module <- modules, MapSet.member?(named, module), do: module
-  end
+  defp shared_named(apps, config),
+    do: for({_app, %{shared: true, modules: modules}} <- apps, module <- modules, MapSet.member?(config, module), do: module)
+
+  # Module names only: `:ignore` or `:name` in a child's options name nothing
+  defp aliases(child), do: child |> atoms() |> Enum.filter(&String.starts_with?(Atom.to_string(&1), "Elixir."))
 
   defp atoms(atom) when is_atom(atom), do: [atom]
   defp atoms(term) when is_tuple(term), do: term |> Tuple.to_list() |> atoms()
   defp atoms([head | tail]), do: atoms(head) ++ atoms(tail)
   defp atoms(%{} = map), do: map |> Map.to_list() |> atoms()
   defp atoms(_), do: []
+
+  # Off the code path too, or the release would still find an optional package (jason's decimal)
+  defp remove_package(app) do
+    Code.delete_path(ebin(app))
+    File.rm_rf!(Path.join(lib_dir(), Atom.to_string(app)))
+  end
 
   defp lib_dir, do: Path.join(Mix.Project.build_path(), "lib")
   defp ebin(app), do: Path.join([lib_dir(), Atom.to_string(app), "ebin"])

@@ -8,6 +8,7 @@ defmodule Shop.Application do
   @impl true
   def start(_type, _args) do
     children = [
+      Shop.Repo,
       {DNSCluster, query: Application.get_env(:shop, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Shop.PubSub}
       # Start a worker by calling: Shop.Worker.start_link(arg)

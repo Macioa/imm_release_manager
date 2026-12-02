@@ -1,7 +1,8 @@
 defmodule ImmReleaseManager.IntegrationTest do
   @moduledoc """
   Builds and runs real releases of examples/umbrella: a Phoenix API (web), a Plug API (api1)
-  and two workers over one shared app (shop). Slow: `mix test --only integration`.
+  and three workers over one shared app (shop), whose Application starts a Repo, PubSub and
+  DNSCluster. Slow: `mix test --only integration`.
   """
   use ExUnit.Case, async: false
   @moduletag :integration
@@ -10,29 +11,44 @@ defmodule ImmReleaseManager.IntegrationTest do
   @windows match?({:win32, _}, :os.type())
   @phoenix ~w(phoenix phoenix_template websock_adapter)
   @http ~w(bandit plug thousand_island mime)
+  @database ~w(ecto ecto_sql ecto_sqlite3 exqlite db_connection)
+  @core_children ~w(phoenix_pubsub dns_cluster)
 
   setup_all do
     {_, 0} = mix(["deps.get"])
-    Enum.each([["api1"], ["--", "web"], ["worker_a"], ["worker_b"], []], &({_, 0} = mix(["release" | &1] ++ ["--overwrite"])))
+
+    Enum.each(
+      [["api1"], ["--", "web"], ["worker_a"], ["worker_b"], ["worker_db"], []],
+      &({_, 0} = mix(["release" | &1] ++ ["--overwrite"]))
+    )
+
     :ok
   end
 
   describe "tree shaking" do
     test "api1 holds only the shared code it uses, and no Phoenix" do
       assert shared_modules("api1") == ~w(Shop.Application Shop.Format Shop.Pricing)
-      assert none?(packages("api1"), @phoenix ++ ["nimble_totp"])
+      assert none?(packages("api1"), @phoenix ++ @database ++ @core_children ++ ["nimble_totp"])
       assert "jason" in packages("api1")
     end
 
     test "web holds its shared code and a protocol implementation for a struct it keeps" do
       assert shared_modules("web") == ~w(Shop.Application Shop.Format Shop.Inventory String.Chars.Shop.Inventory)
       refute "nimble_totp" in packages("web")
+      assert none?(packages("web"), @database ++ ["dns_cluster"])
+      assert "phoenix_pubsub" in packages("web")
     end
 
     test "worker_a holds its slice of the shared code and no web packages" do
       assert shared_modules("worker_a") == ~w(Shop.Application Shop.Reports)
-      assert none?(packages("worker_a"), @phoenix ++ @http ++ ["jason"])
+      assert none?(packages("worker_a"), @phoenix ++ @http ++ @database ++ @core_children ++ ["jason"])
       assert "nimble_totp" in packages("worker_a")
+    end
+
+    test "worker_db holds the Repo and the database packages, and none of the core's other children" do
+      assert shared_modules("worker_db") == ~w(Shop.Application Shop.Order Shop.Orders Shop.Repo)
+      assert MapSet.subset?(MapSet.new(@database), MapSet.new(packages("worker_db")))
+      assert none?(packages("worker_db"), @phoenix ++ @http ++ @core_children)
     end
 
     test "worker_b, which uses no shared code, holds no shared app" do
@@ -50,6 +66,12 @@ defmodule ImmReleaseManager.IntegrationTest do
       {out, 0} = run("worker_a", [{"WORKER_JOB", "order"}, {"WORKER_ONCE", "1"}, {"SECRET_KEY_BASE", nil}])
       assert out =~ "starting [:shop_worker_a]"
       assert out =~ "worker_a: order ["
+    end
+
+    test "worker_db starts the shared Repo and writes through it" do
+      db = Path.join(System.tmp_dir!(), "imm_release_#{System.unique_integer([:positive])}.db")
+      {out, 0} = run("worker_db", [{"WORKER_JOB", "sku-1"}, {"WORKER_ONCE", "1"}, {"DATABASE_PATH", db}, {"SECRET_KEY_BASE", nil}])
+      assert out =~ "worker_db: 1 orders for sku-1"
     end
 
     test "worker_b boots" do

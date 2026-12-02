@@ -7,7 +7,9 @@ defmodule ImmReleaseManager.Shake do
     * every module of an included package or component is kept, except protocol
       implementations for structs nothing keeps
     * shared (umbrella library) apps are kept module by module: their Application
-      module, and every module kept code names
+      module, and every module kept code names. What an Application module names does
+      not count: its children are shaken separately (`ImmReleaseManager.Children`), and
+      the kept ones are passed as `roots`.
     * a package is included when kept code names one of its modules, or an included
       app requires it (optional dependencies only count when named)
 
@@ -24,6 +26,34 @@ defmodule ImmReleaseManager.Shake do
     step(index, apps, owners, {MapSet.new(roots), MapSet.new(components)})
   end
 
+  @doc """
+  Every atom kept code names. Left out: Application modules of shared apps (their children
+  are shaken separately) and Mix tasks (development tooling, never run in a release).
+  """
+  def named(index, apps, kept), do: kept |> naming(apps) |> Enum.flat_map(&refs(index, &1)) |> MapSet.new()
+
+  defp naming(kept, apps), do: Enum.reject(kept, &(&1 in started_modules(apps) or mix_task?(&1)))
+
+  defp started_modules(apps), do: for({_, %{shared: true, mod: module}} <- apps, module != nil, do: module)
+  defp mix_task?(module), do: String.starts_with?(Atom.to_string(module), "Elixir.Mix.")
+
+  # Packages named by kept code. Umbrella code brings any package it names. A package's code
+  # naming another package is an optional integration (Plug naming Phoenix): it only counts
+  # when an umbrella app in the build declares that package (ecto_sql naming the app's postgrex).
+  defp packages_named(index, apps, owners, kept, included) do
+    declared = for app <- included, umbrella?(apps, app), dep <- apps[app].required, into: MapSet.new(), do: dep
+
+    for module <- naming(kept, apps),
+        ref <- refs(index, module),
+        app = owners[ref],
+        app != nil and not shared?(apps, app),
+        umbrella?(apps, owners[module]) or MapSet.member?(declared, app),
+        uniq: true,
+        do: app
+  end
+
+  defp umbrella?(apps, app), do: get_in(apps, [app, :umbrella]) == true
+
   defp step(index, apps, owners, {kept, included} = state) do
     whole_apps =
       for app <- included,
@@ -34,10 +64,16 @@ defmodule ImmReleaseManager.Shake do
 
     started = for app <- included, shared?(apps, app), module = apps[app][:mod], module != nil, do: module
     shared_impls = for app <- included, shared?(apps, app), module <- apps[app].modules, impl_of_kept?(index[module], kept), do: module
-    named = kept |> Enum.flat_map(&refs(index, &1)) |> Enum.filter(&Map.has_key?(owners, &1))
-    {shared_named, package_named} = Enum.split_with(named, &shared?(apps, owners[&1]))
+    shared_named = index |> named(apps, kept) |> Enum.filter(&(Map.has_key?(owners, &1) and shared?(apps, owners[&1])))
 
-    included = included |> MapSet.union(MapSet.new(package_named, &owners[&1])) |> with_required(apps)
+    # A root in a package (Phoenix.PubSub for a kept PubSub child) brings its package
+    roots = for module <- kept, app = owners[module], app != nil, not shared?(apps, app), not MapSet.member?(included, app), do: app
+
+    included =
+      included
+      |> MapSet.union(MapSet.new(packages_named(index, apps, owners, kept, included) ++ roots))
+      |> with_required(apps)
+
     kept = kept |> MapSet.union(MapSet.new(whole_apps ++ started ++ shared_impls ++ shared_named))
     next = {kept, included}
     if next == state, do: state, else: step(index, apps, owners, next)

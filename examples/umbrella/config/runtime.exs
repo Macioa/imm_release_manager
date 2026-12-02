@@ -1,5 +1,10 @@
 import Config
 
+config :shop, Shop.Repo,
+  database: System.get_env("DATABASE_PATH", Path.join(System.tmp_dir!(), "shop_example.db")),
+  # SQLite on Windows cannot open many connections at once
+  pool_size: 1
+
 # config/runtime.exs is executed for all environments, including
 # during releases. It is executed after compilation and before the
 # system starts, so it is typically used to load production configuration

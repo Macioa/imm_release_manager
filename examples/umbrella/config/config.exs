@@ -9,6 +9,8 @@
 # move said applications out of the umbrella.
 import Config
 
+config :shop, ecto_repos: [Shop.Repo]
+
 config :shop_web,
   generators: [context_app: :shop]
 
