@@ -10,16 +10,31 @@ defmodule ImmReleaseManager.Prune do
   """
   alias ImmReleaseManager.{Children, Index, Shake}
 
-  @doc "Returns `%{shared_modules_dropped: [module], packages_dropped: [app], children_dropped: [module]}`."
-  def run(components, shared, dep_apps, runtime_calls \\ runtime_calls()) do
+  @doc """
+  What the components reach, without changing the build:
+  `%{apps, kept: MapSet of modules, included: MapSet of apps, children: [child spec], starts}`.
+  """
+  def analyze(components, shared, dep_apps, runtime_calls \\ runtime_calls()) do
     all = components ++ shared ++ dep_apps
-    apps = Index.apps(all, shared, components ++ shared)
+    # imm_dep_manager declares every package the app may use: what it requires counts for nothing
+    apps = all |> Index.apps(shared, components ++ shared) |> pass_through(:imm_dep_manager)
     index = Index.modules(all)
     # Modules config/runtime.exs calls run at every boot, so they count as named
     config = components |> Enum.flat_map(&module_config/1) |> atoms() |> MapSet.new() |> MapSet.union(MapSet.new(runtime_calls))
     starts = for app <- shared, module = apps[app].mod, module != nil, do: {app, module, Children.of(module)}
     # This library starts the components, so it is in every release
     {kept, included, children} = settle(index, apps, [:imm_release_manager | components], config, starts, MapSet.new())
+    %{apps: apps, index: index, kept: kept, included: included, children: children, starts: starts}
+  end
+
+  # Its packages still count as the app's declared ones (ecto_sql naming the app's postgrex)
+  defp pass_through(apps, app),
+    do: if(Map.has_key?(apps, app), do: Map.update!(apps, app, &(%{&1 | required: []} |> Map.put(:declares, &1.required))), else: apps)
+
+  @doc "Returns `%{shared_modules_dropped: [module], packages_dropped: [app], children_dropped: [module]}`."
+  def run(components, shared, dep_apps, runtime_calls \\ runtime_calls()) do
+    all = components ++ shared ++ dep_apps
+    %{apps: apps, kept: kept, included: included, children: children, starts: starts} = analyze(components, shared, dep_apps, runtime_calls)
 
     dropped_modules = for app <- shared, module <- apps[app].modules, not MapSet.member?(kept, module), do: {app, module}
     dropped_packages = Enum.reject(dep_apps, &MapSet.member?(included, &1))
@@ -32,6 +47,8 @@ defmodule ImmReleaseManager.Prune do
         do: Children.rewrite!(module, Enum.map(children, &Children.module/1), ebin(app))
 
     Enum.each(shared, &rewrite_app_file(&1, Enum.filter(apps[&1].modules, fn m -> MapSet.member?(kept, m) end), dropped_packages))
+    # imm_dep_manager requires every package it declared, including ones dropped here
+    if :imm_dep_manager in dep_apps, do: rewrite_app_file(:imm_dep_manager, apps[:imm_dep_manager].modules, dropped_packages)
     # Also packages left in the build directory by an older dependency list
     stale = for dir <- File.ls!(lib_dir()), String.to_atom(dir) not in all, do: String.to_atom(dir)
     Enum.each(dropped_packages ++ stale, &remove_package/1)
@@ -45,7 +62,14 @@ defmodule ImmReleaseManager.Prune do
 
   # Kept children name more code, which may name more children: repeat until nothing changes
   defp settle(index, apps, components, config, starts, roots) do
-    {kept, included} = Shake.run(index, apps, components, MapSet.to_list(roots) ++ shared_named(apps, config) ++ start_calls(index, starts))
+    {kept, included} =
+      Shake.run(
+        index,
+        apps,
+        components,
+        MapSet.to_list(roots) ++ shared_named(apps, config) ++ config_packages(apps, config) ++ start_calls(index, starts)
+      )
+
     # A child is kept when the components' own code or config names it, not a package
     named = index |> Shake.named_by_umbrella(apps, kept) |> MapSet.union(config)
 
@@ -61,6 +85,17 @@ defmodule ImmReleaseManager.Prune do
   # What a shared Application calls while building its children (`ImmQueue.children([...])`)
   # runs at every boot, unlike the children it lists
   defp start_calls(index, starts), do: for({_, module, _} <- starts, call <- index[module].calls, call != module, do: call)
+
+  # `config :app_web, Endpoint, adapter: Bandit.PhoenixAdapter`: a package module a component's
+  # config names brings its package
+  defp config_packages(apps, config),
+    do:
+      for(
+        {_app, %{shared: false, umbrella: false, modules: modules}} <- apps,
+        module <- modules,
+        MapSet.member?(config, module),
+        do: module
+      )
 
   # `config :shop_web, ..., render_errors: [formats: [json: Shop.ErrorJSON]]`: shared modules
   # a component's config names are kept

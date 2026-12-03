@@ -47,7 +47,11 @@ defmodule ImmReleaseManager.Shake do
   # naming another package is an optional integration (Plug naming Phoenix): it only counts
   # when an umbrella app in the build declares that package (ecto_sql naming the app's postgrex).
   defp packages_named(index, apps, owners, kept, included) do
-    declared = for app <- included, umbrella?(apps, app), dep <- apps[app].required, into: MapSet.new(), do: dep
+    declared =
+      for app <- included,
+          dep <- if(umbrella?(apps, app), do: apps[app].required, else: []) ++ Map.get(apps[app] || %{}, :declares, []),
+          into: MapSet.new(),
+          do: dep
 
     for module <- naming(kept, apps),
         ref <- refs(index, module),

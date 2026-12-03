@@ -9,12 +9,14 @@ defmodule Mix.Tasks.Imm.Release do
   With `aliases: [release: "imm.release"]` in the umbrella's mix.exs, `mix release` does
   the same (`mix release -- api1 worker_a` too).
 
-  Each component build has its own Mix process and build directory (`_build/prod-api1`),
-  because tree shaking deletes code from it. MIX_ENV defaults to prod. Other options,
-  such as `--overwrite` and `--path`, go to `mix release`.
+  A component build is planned in the full build (`_build/prod`): tree shaking finds the
+  shared code and the packages its code reaches. It is then compiled in its own workspace
+  (`_build/imm/api1`) that holds only those, with imm_dep_manager declaring only those
+  packages (IMM_DEP_PACKAGES), and released to `_build/prod-api1/rel/api1`. MIX_ENV
+  defaults to prod. Other options, such as `--overwrite`, go to `mix release`.
   """
   use Mix.Task
-  alias ImmReleaseManager.Umbrella
+  alias ImmReleaseManager.{Umbrella, Workspace}
 
   @switches [each: :boolean, overwrite: :boolean, quiet: :boolean, path: :string, version: :string]
 
@@ -39,18 +41,54 @@ defmodule Mix.Tasks.Imm.Release do
     env = System.get_env("MIX_ENV") || "prod"
     name = release_name(kind, selected, all_apps)
     Mix.shell().info("imm.release: #{name} with #{inspect(selected)} (MIX_ENV=#{env})")
+    vars = [{"MIX_ENV", env}, {"IMM_RELEASE_COMPONENTS", Enum.join(selected, ",")}]
 
-    vars = [{"MIX_ENV", env}, {"IMM_RELEASE_COMPONENTS", Enum.join(selected, ",")}, {"IMM_RELEASE_SHAKE", to_string(kind == :component)}]
-    # Listeners such as Phoenix.CodeReloader are for development
-    command = Enum.join(["mix do deps.loadpaths --no-listeners + imm.release.assemble #{name}" | release_args], " ")
-    status = Mix.shell().cmd(command, env: vars ++ build_path(kind, env, name))
-    if status != 0, do: Mix.raise("imm.release: #{name} failed")
+    case kind do
+      :server -> assemble!(File.cwd!(), name, release_args, vars ++ [{"IMM_RELEASE_SHAKE", "false"}])
+      :component -> component!(name, env, release_args, vars)
+    end
+  end
+
+  # 1. The full build plans the component: its shared sources and the packages it reaches.
+  # 2. Its workspace holds only those, and imm_dep_manager declares only those packages,
+  #    so the component's build fetches and compiles nothing else.
+  defp component!(name, env, release_args, vars) do
+    root = File.cwd!()
+    dir = Path.join([root, "_build", "imm", name])
+    plan_file = Path.join(dir, "plan.term")
+
+    previous = read_plan(plan_file)
+    run!(root, "mix do deps.loadpaths --no-listeners + imm.release.plan #{plan_file}", vars, name)
+    plan = read_plan(plan_file)
+    # A package compiles against the optional ones present (ecto_sql's Postgres adapter needs
+    # postgrex), so another package set starts from a clean build
+    if previous && previous.packages != plan.packages, do: File.rm_rf!(Path.join([dir, "_build", env]))
+    src = Workspace.build!(root, dir, plan)
+
+    # "," is no package: Windows drops an empty variable
+    packages = if plan.packages == [], do: ",", else: Enum.join(plan.packages, ",")
+    path = Path.join([root, "_build", "#{env}-#{name}", "rel", name])
+
+    workspace_vars = [
+      {"IMM_RELEASE_SHAKE", "true"},
+      {"IMM_DEP_PACKAGES", packages},
+      {"MIX_DEPS_PATH", Mix.Project.deps_path()},
+      {"MIX_BUILD_PATH", Path.join([dir, "_build", env])}
+    ]
+
+    assemble!(src, name, ["--path", path | release_args], vars ++ workspace_vars)
+  end
+
+  defp read_plan(file), do: if(File.regular?(file), do: file |> File.read!() |> :erlang.binary_to_term())
+
+  # Listeners such as Phoenix.CodeReloader are for development
+  defp assemble!(dir, name, release_args, vars),
+    do: run!(dir, Enum.join(["mix do deps.loadpaths --no-listeners + imm.release.assemble #{name}" | release_args], " "), vars, name)
+
+  defp run!(dir, command, vars, name) do
+    if Mix.shell().cmd(command, cd: dir, env: vars) != 0, do: Mix.raise("imm.release: #{name} failed")
   end
 
   defp release_name(:server, _selected, _all_apps), do: "server"
   defp release_name(:component, selected, all_apps), do: Enum.map_join(selected, "__", &Umbrella.short_name(&1, all_apps))
-
-  # The server keeps the normal _build/<env>; a shaken build must not touch it
-  defp build_path(:server, _env, _name), do: []
-  defp build_path(:component, env, name), do: [{"MIX_BUILD_PATH", Path.expand("_build/#{env}-#{name}")}]
 end
