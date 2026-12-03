@@ -61,6 +61,37 @@ The library works out the rest:
 
 A component is one line. Its code, packages and processes are never listed.
 
+## Compile only what a component uses (imm_dep_manager)
+
+With [imm_dep_manager](https://github.com/Macioa/imm_dep_manager), a component's release
+build also compiles only the packages and shared code it reaches. The app lists its packages
+once, in `config/config.exs`, and each umbrella app depends on imm_dep_manager instead:
+
+```elixir
+# config/config.exs
+config :imm_dep_manager,
+  packages: [
+    {:phoenix, "~> 1.8"},
+    {:ecto_sql, "~> 3.13"},
+    {:pbkdf2_elixir, "~> 3.0"}
+  ]
+
+# apps/<app>/mix.exs (umbrella deps and test/dev tools stay here)
+defp deps, do: [{:my_app, in_umbrella: true}, {:imm_dep_manager, github: "Macioa/imm_dep_manager"}]
+```
+
+Development and the full server get every package. `mix release <component>` then:
+
+1. plans in the full build (`_build/prod`): the shared files and the packages the
+   component's code reaches, plus what those files need to compile
+2. compiles in its own workspace (`_build/imm/<component>`) holding only those files, with
+   `IMM_DEP_PACKAGES` so imm_dep_manager declares only those packages: the others are never
+   fetched or compiled
+3. shakes and releases it to `_build/prod-<component>/rel/<component>`
+
+On an Immutable Stack project (init, add_api, add_auth), the billing API compiles 38 of the
+full build's 67 apps, and none of auth's packages.
+
 ## (Technically not) Tree Shaking
 
 The shared app `shop` is the core `mix phx.new --umbrella` makes. Its Application starts
