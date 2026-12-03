@@ -15,7 +15,12 @@ defmodule ImmReleaseManager.Index do
   def apps(apps, shared, umbrella \\ []) do
     Map.new(apps, fn app ->
       optional = Application.spec(app, :optional_applications) || []
-      mod = with {module, _} <- Application.spec(app, :mod), do: module
+
+      mod =
+        case Application.spec(app, :mod) do
+          {module, _} -> module
+          _ -> nil
+        end
 
       {app,
        %{
