@@ -25,6 +25,8 @@ defmodule ShopWorkerB.MixProject do
 
   # Run "mix help deps" to learn about dependencies.
   defp deps do
-    []
+    [
+      {:imm_dep_manager, github: "Macioa/imm_dep_manager"}
+    ]
   end
 end

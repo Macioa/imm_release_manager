@@ -1,8 +1,10 @@
 defmodule ImmReleaseManager.IntegrationTest do
   @moduledoc """
-  Builds and runs real releases of examples/umbrella: a Phoenix API (web), a Plug API (api1)
-  and three workers over one shared app (shop), whose Application starts a Repo, PubSub and
-  DNSCluster. Slow: `mix test --only integration`.
+  Builds and runs real releases of examples/umbrella: a Phoenix API (web), a Plug API (api1),
+  three workers and a UI (ui) over one shared app (shop), whose Application starts a Repo,
+  PubSub and DNSCluster. Packages come through imm_dep_manager. The UI is a stand-in for a
+  generated Vite UI: its scripts write the same static and dist-ssr layout.
+  Slow: `mix test --only integration`.
   """
   use ExUnit.Case, async: false
   @moduletag :integration
@@ -18,7 +20,7 @@ defmodule ImmReleaseManager.IntegrationTest do
     {_, 0} = mix(["deps.get"])
 
     Enum.each(
-      [["api1"], ["--", "web"], ["worker_a"], ["worker_b"], ["worker_db"], []],
+      [["api1"], ["--", "web"], ["worker_a"], ["worker_b"], ["worker_db"], ["--", "web", "ui"], ["ui"], []],
       &({_, 0} = mix(["release" | &1] ++ ["--overwrite"]))
     )
 
@@ -52,12 +54,62 @@ defmodule ImmReleaseManager.IntegrationTest do
     end
 
     test "worker_b, which uses no shared code, holds no shared app" do
-      assert user_packages("worker_b") == ["imm_release_manager", "shop_worker_b"]
+      # imm_dep_manager has no code: every app depends on it for its packages
+      assert user_packages("worker_b") == ["imm_dep_manager", "imm_release_manager", "shop_worker_b"]
     end
 
     test "the server holds everything" do
       assert MapSet.subset?(MapSet.new(@phoenix ++ @http ++ ["jason", "nimble_totp"]), MapSet.new(packages("server")))
       assert "Shop.Unused" in shared_modules("server")
+    end
+  end
+
+  describe "each component compiles only the packages its code reaches (imm_dep_manager)" do
+    test "worker_b compiles no package and no shared app" do
+      assert compiled("worker_b") -- ["imm_dep_manager", "imm_release_manager", "shop_worker_b"] == []
+    end
+
+    test "api1 compiles HTTP packages, no Phoenix and no database" do
+      assert MapSet.subset?(MapSet.new(["plug", "bandit"]), MapSet.new(compiled("api1")))
+      assert none?(compiled("api1"), @phoenix ++ @database)
+    end
+
+    test "worker_db compiles the database packages and nothing for HTTP" do
+      assert MapSet.subset?(MapSet.new(@database), MapSet.new(compiled("worker_db")))
+      assert none?(compiled("worker_db"), @phoenix ++ @http)
+    end
+
+    test "the full build compiles every package" do
+      assert MapSet.subset?(MapSet.new(@phoenix ++ @http ++ @database), MapSet.new(File.ls!(Path.join(@root, "_build/prod/lib"))))
+    end
+  end
+
+  describe "UIs" do
+    test "with web, web serves the UI's static build" do
+      assert ["ui/assets/app.js", "ui/index.html"] == static_files("web__ui") |> Enum.filter(&String.starts_with?(&1, "ui/"))
+      refute File.exists?(Path.join(release_dir("web__ui"), "server.js"))
+    end
+
+    test "web alone has no UI" do
+      refute Enum.any?(static_files("web"), &String.starts_with?(&1, "ui/"))
+    end
+
+    test "without web, the UI is a Node server-side rendering release" do
+      dir = release_dir("ui")
+      assert File.regular?(Path.join(dir, "server.js"))
+      assert File.regular?(Path.join(dir, "ui/ssr.json"))
+      assert File.regular?(Path.join(dir, "bin/ui"))
+      refute File.exists?(Path.join(dir, "lib"))
+    end
+
+    test "the Node release serves the page rendered on the server" do
+      assert serve("ui", [{"PORT", "4913"}], ~c"http://localhost:4913/ui/") =~ "Shop UI, rendered on the server"
+    end
+
+    test "a UI with another component but no web does not build" do
+      {out, status} = mix(["release", "--", "api1", "ui"])
+      assert status != 0
+      assert out =~ "a UI is served by web, or on its own"
     end
   end
 
@@ -116,6 +168,20 @@ defmodule ImmReleaseManager.IntegrationTest do
     |> Path.join("lib/shop-*/ebin/*.beam")
     |> Path.wildcard()
     |> Enum.map(&(&1 |> Path.basename(".beam") |> String.replace_prefix("Elixir.", "")))
+    |> Enum.sort()
+  end
+
+  # Packages and apps a component's workspace compiled
+  defp compiled(name), do: Path.join(@root, "_build/imm/#{name}/_build/prod/lib") |> File.ls!() |> Enum.sort()
+
+  defp static_files(name) do
+    [static] = name |> release_dir() |> Path.join("lib/shop_web-*/priv/static") |> Path.wildcard()
+
+    static
+    |> Path.join("**/*")
+    |> Path.wildcard()
+    |> Enum.filter(&File.regular?/1)
+    |> Enum.map(&Path.relative_to(&1, static))
     |> Enum.sort()
   end
 

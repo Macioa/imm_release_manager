@@ -25,6 +25,9 @@ defmodule ShopApi1.MixProject do
 
   # Run "mix help deps" to learn about dependencies.
   defp deps do
-    [{:shop, in_umbrella: true}, {:plug, "~> 1.16"}, {:bandit, "~> 1.5"}]
+    [
+      {:shop, in_umbrella: true},
+      {:imm_dep_manager, github: "Macioa/imm_dep_manager"}
+    ]
   end
 end

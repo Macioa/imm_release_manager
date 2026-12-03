@@ -1,0 +1,7 @@
+{
+  "name": "shop_ui",
+  "private": true,
+  "scripts": {
+    "build:ssr": "node build-ssr.mjs"
+  }
+}

@@ -8,7 +8,7 @@ defmodule ImmReleaseManager.Prune do
   A shared Application child is kept when kept code or the components' config names one
   of the modules in its spec: `Shop.Repo`, or `Shop.PubSub` in `{Phoenix.PubSub, name: Shop.PubSub}`.
   """
-  alias ImmReleaseManager.{Children, Index, Shake}
+  alias ImmReleaseManager.{Children, Index, Packages, Shake}
 
   @doc """
   What the components reach, without changing the build:
@@ -17,7 +17,7 @@ defmodule ImmReleaseManager.Prune do
   def analyze(components, shared, dep_apps, runtime_calls \\ runtime_calls()) do
     all = components ++ shared ++ dep_apps
     # imm_dep_manager declares every package the app may use: what it requires counts for nothing
-    apps = all |> Index.apps(shared, components ++ shared) |> pass_through(:imm_dep_manager)
+    apps = all |> Index.apps(shared, components ++ shared) |> pass_through(:imm_dep_manager, Packages.by_app())
     index = Index.modules(all)
     # Modules config/runtime.exs calls run at every boot, so they count as named
     config = components |> Enum.flat_map(&module_config/1) |> atoms() |> MapSet.new() |> MapSet.union(MapSet.new(runtime_calls))
@@ -27,9 +27,16 @@ defmodule ImmReleaseManager.Prune do
     %{apps: apps, index: index, kept: kept, included: included, children: children, starts: starts}
   end
 
-  # Its packages still count as the app's declared ones (ecto_sql naming the app's postgrex)
-  defp pass_through(apps, app),
-    do: if(Map.has_key?(apps, app), do: Map.update!(apps, app, &(%{&1 | required: []} |> Map.put(:declares, &1.required))), else: apps)
+  # Packages grouped by app: each app declares its own (ecto_sql naming the core's postgrex).
+  # One list: every package counts as declared.
+  defp pass_through(apps, app, by_app) do
+    apps = if Map.has_key?(apps, app), do: Map.update!(apps, app, &declares(%{&1 | required: []}, by_app, &1.required)), else: apps
+    if by_app, do: Map.new(apps, fn {name, info} -> {name, declares(info, Map.get(by_app, name), info[:declares])} end), else: apps
+  end
+
+  defp declares(info, nil, current), do: Map.put(info, :declares, current || [])
+  defp declares(info, by_app, _current) when is_map(by_app), do: Map.put(info, :declares, [])
+  defp declares(info, names, _current), do: Map.put(info, :declares, names)
 
   @doc "Returns `%{shared_modules_dropped: [module], packages_dropped: [app], children_dropped: [module]}`."
   def run(components, shared, dep_apps, runtime_calls \\ runtime_calls()) do

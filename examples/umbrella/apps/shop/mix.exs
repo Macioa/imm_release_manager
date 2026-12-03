@@ -36,12 +36,7 @@ defmodule Shop.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      {:dns_cluster, "~> 0.2.0"},
-      {:phoenix_pubsub, "~> 2.4"},
-      {:jason, "~> 1.4"},
-      {:nimble_totp, "~> 1.0"},
-      {:ecto_sql, "~> 3.13"},
-      {:ecto_sqlite3, "~> 0.26"}
+      {:imm_dep_manager, github: "Macioa/imm_dep_manager"}
     ]
   end
 

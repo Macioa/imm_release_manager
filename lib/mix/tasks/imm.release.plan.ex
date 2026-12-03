@@ -3,7 +3,7 @@ defmodule Mix.Tasks.Imm.Release.Plan do
   # Runs in the full build. Writes what one component build needs: its apps, the shared
   # source files and the packages its code reaches.
   use Mix.Task
-  alias ImmReleaseManager.{Index, Prune, Umbrella, Workspace}
+  alias ImmReleaseManager.{Index, Packages, Prune, Umbrella, Workspace}
 
   @impl true
   def run([out]) do
@@ -26,7 +26,7 @@ defmodule Mix.Tasks.Imm.Release.Plan do
     # Packages: those the kept code reaches, and those the compiled files' code names
     owners = for app <- dep_apps, module <- Index.app_modules(app), into: %{}, do: {module, app}
     compiled = for {module, file} <- defined_in, file in files, ref <- index[module].refs, app = owners[ref], app != nil, do: app
-    declared = :imm_dep_manager |> Application.get_env(:packages, []) |> Enum.map(&elem(&1, 0))
+    declared = Packages.names()
     needed = MapSet.union(included, MapSet.new(compiled))
     packages = declared |> Enum.filter(&MapSet.member?(needed, &1)) |> Enum.sort()
 

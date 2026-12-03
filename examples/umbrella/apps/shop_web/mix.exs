@@ -37,12 +37,8 @@ defmodule ShopWeb.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
-      {:phoenix, "~> 1.8.17"},
-      {:telemetry_metrics, "~> 1.0"},
-      {:telemetry_poller, "~> 1.0"},
       {:shop, in_umbrella: true},
-      {:jason, "~> 1.2"},
-      {:bandit, "~> 1.5"}
+      {:imm_dep_manager, github: "Macioa/imm_dep_manager"}
     ]
   end
 

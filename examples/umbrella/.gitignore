@@ -23,3 +23,6 @@ erl_crash.dump
 /tmp/
 
 
+
+# Build output of the UI stand-in
+/apps/shop_web/priv/static/ui/
