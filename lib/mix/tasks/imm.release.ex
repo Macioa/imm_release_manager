@@ -51,7 +51,7 @@ defmodule Mix.Tasks.Imm.Release do
       {:server, _, _, _} -> assemble!(File.cwd!(), name, release_args, vars ++ [{"IMM_RELEASE_SHAKE", "false"}])
       {:component, [_ | _], [], _} -> ssr!(uis, name, env, all_apps)
       {:component, [_ | _], _, false} -> Mix.raise(ui_without_web(selected, all_apps))
-      {:component, _, _, _} -> component!(name, env, release_args, vars, uis)
+      {:component, _, _, _} -> component!(name, env, release_args, vars, uis, all_apps)
     end
   end
 
@@ -69,11 +69,11 @@ defmodule Mix.Tasks.Imm.Release do
   end
 
   # With web: only the selected UIs' static builds are in web's priv/static, served by Phoenix
-  defp put_uis!(root, src, uis) do
+  defp put_uis!(root, src, uis, all_apps) do
     Enum.each(Ui.apps(root), &File.rm_rf!(Path.join(src, Ui.static_dir(root, &1))))
 
     Enum.each(uis, fn ui ->
-      Ui.build_static!(root, ui)
+      Ui.build_static!(root, ui, Umbrella.short_name(ui, all_apps))
       static = Ui.static_dir(root, ui)
       File.mkdir_p!(Path.dirname(Path.join(src, static)))
       File.cp_r!(Path.join(root, static), Path.join(src, static))
@@ -83,7 +83,7 @@ defmodule Mix.Tasks.Imm.Release do
   # 1. The full build plans the component: its shared sources and the packages it reaches.
   # 2. Its workspace holds only those, and imm_dep_manager declares only those packages,
   #    so the component's build fetches and compiles nothing else.
-  defp component!(name, env, release_args, vars, uis) do
+  defp component!(name, env, release_args, vars, uis, all_apps) do
     root = File.cwd!()
     dir = Path.join([root, "_build", "imm", name])
     plan_file = Path.join(dir, "plan.term")
@@ -95,7 +95,7 @@ defmodule Mix.Tasks.Imm.Release do
     # postgrex), so another package set starts from a clean build
     if previous && previous.packages != plan.packages, do: File.rm_rf!(Path.join([dir, "_build", env]))
     src = Workspace.build!(root, dir, plan)
-    put_uis!(root, src, uis)
+    put_uis!(root, src, uis, all_apps)
 
     # "," is no package: Windows drops an empty variable
     packages = if plan.packages == [], do: ",", else: Enum.join(plan.packages, ",")

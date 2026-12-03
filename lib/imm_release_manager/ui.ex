@@ -33,8 +33,14 @@ defmodule ImmReleaseManager.Ui do
     end
   end
 
-  @doc "Builds the UI's static files into web, as the full build does."
-  def build_static!(root, app), do: pnpm!(root, app, "build")
+  @doc """
+  Builds the UI's static files into web, as the full build does: `pnpm run build:<name>`
+  from `apps/`, where the UIs' tools are installed (`build:admin_ui` for `admin_ui`).
+  """
+  def build_static!(root, app, name) do
+    if Mix.shell().cmd("pnpm run build:#{name}", cd: Path.join(root, "apps")) != 0,
+      do: Mix.raise("#{app}: pnpm run build:#{name} failed")
+  end
 
   @doc """
   A Node SSR release of the UIs at `path`: each UI's `build:ssr` output in its own folder,
