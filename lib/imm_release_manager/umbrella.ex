@@ -1,4 +1,6 @@
 defmodule ImmReleaseManager.Umbrella do
+  alias ImmReleaseManager.Ui
+
   @moduledoc """
   Finds the components.
 
@@ -26,15 +28,17 @@ defmodule ImmReleaseManager.Umbrella do
     end
   end
 
+  # UIs (apps/*_ui) are components too
   defp found(apps) do
     shared = apps |> Map.values() |> List.flatten() |> MapSet.new()
-    apps |> Map.keys() |> Enum.reject(&MapSet.member?(shared, &1)) |> Enum.sort()
+    Enum.sort((apps |> Map.keys() |> Enum.reject(&MapSet.member?(shared, &1))) ++ Ui.apps())
   end
 
   defp check_app!(apps, name, app) do
-    if Map.has_key?(apps, app),
+    if Map.has_key?(apps, app) or Ui.ui?(app),
       do: app,
-      else: Mix.raise("Component #{name} names #{inspect(app)}, which is not an umbrella app: #{inspect(Map.keys(apps))}")
+      else:
+        Mix.raise("Component #{name} names #{inspect(app)}, which is not an umbrella app or UI: #{inspect(Map.keys(apps) ++ Ui.apps())}")
   end
 
   @doc "`config :imm_release_manager, components:`, `[]` when not declared."

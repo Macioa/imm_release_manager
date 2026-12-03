@@ -16,7 +16,7 @@ defmodule Mix.Tasks.Imm.Release do
   defaults to prod. Other options, such as `--overwrite`, go to `mix release`.
   """
   use Mix.Task
-  alias ImmReleaseManager.{Umbrella, Workspace}
+  alias ImmReleaseManager.{Ui, Umbrella, Workspace}
 
   @switches [each: :boolean, overwrite: :boolean, quiet: :boolean, path: :string, version: :string]
 
@@ -25,7 +25,8 @@ defmodule Mix.Tasks.Imm.Release do
     if not Mix.Project.umbrella?(), do: Mix.raise("imm.release runs at the root of an umbrella project")
     {opts, names, _invalid} = args |> Enum.reject(&(&1 == "--")) |> OptionParser.parse(switches: @switches)
     apps = Umbrella.apps()
-    all_apps = Map.keys(apps)
+    # UIs (apps/*_ui) are named like the rest: my_app_admin_ui is admin_ui
+    all_apps = Map.keys(apps) ++ Ui.apps()
     components = Umbrella.components(apps)
     release_args = opts |> Keyword.delete(:each) |> OptionParser.to_argv()
 
@@ -41,18 +42,48 @@ defmodule Mix.Tasks.Imm.Release do
     env = System.get_env("MIX_ENV") || "prod"
     name = release_name(kind, selected, all_apps)
     Mix.shell().info("imm.release: #{name} with #{inspect(selected)} (MIX_ENV=#{env})")
-    vars = [{"MIX_ENV", env}, {"IMM_RELEASE_COMPONENTS", Enum.join(selected, ",")}]
+    {uis, otp} = Enum.split_with(selected, &Ui.ui?/1)
+    web? = Enum.any?(otp, &(Umbrella.short_name(&1, all_apps) == "web"))
+    vars = [{"MIX_ENV", env}, {"IMM_RELEASE_COMPONENTS", Enum.join(otp, ",")}]
 
-    case kind do
-      :server -> assemble!(File.cwd!(), name, release_args, vars ++ [{"IMM_RELEASE_SHAKE", "false"}])
-      :component -> component!(name, env, release_args, vars)
+    case {kind, uis, otp, web?} do
+      # Everything: the full build puts every UI into web, as before
+      {:server, _, _, _} -> assemble!(File.cwd!(), name, release_args, vars ++ [{"IMM_RELEASE_SHAKE", "false"}])
+      {:component, [_ | _], [], _} -> ssr!(uis, name, env, all_apps)
+      {:component, [_ | _], _, false} -> Mix.raise(ui_without_web(selected, all_apps))
+      {:component, _, _, _} -> component!(name, env, release_args, vars, uis)
     end
+  end
+
+  defp ui_without_web(selected, all_apps) do
+    names = Enum.map_join(selected, ", ", &Umbrella.short_name(&1, all_apps))
+
+    "imm.release: #{names}: a UI is served by web, or on its own. Without web, a release can only hold UIs. Add web, or build the UIs alone."
+  end
+
+  # UIs without web: a Node SSR server, in the same place as any other component's release
+  defp ssr!(uis, name, env, all_apps) do
+    path = Path.join([File.cwd!(), "_build", "#{env}-#{name}", "rel", name])
+    Ui.build_ssr_release!(File.cwd!(), uis, path, Enum.map(uis, &Umbrella.short_name(&1, all_apps)))
+    Mix.shell().info("imm.release: #{name}: Node SSR server at #{path}, start it with bin/#{name}")
+  end
+
+  # With web: only the selected UIs' static builds are in web's priv/static, served by Phoenix
+  defp put_uis!(root, src, uis) do
+    Enum.each(Ui.apps(root), &File.rm_rf!(Path.join(src, Ui.static_dir(root, &1))))
+
+    Enum.each(uis, fn ui ->
+      Ui.build_static!(root, ui)
+      static = Ui.static_dir(root, ui)
+      File.mkdir_p!(Path.dirname(Path.join(src, static)))
+      File.cp_r!(Path.join(root, static), Path.join(src, static))
+    end)
   end
 
   # 1. The full build plans the component: its shared sources and the packages it reaches.
   # 2. Its workspace holds only those, and imm_dep_manager declares only those packages,
   #    so the component's build fetches and compiles nothing else.
-  defp component!(name, env, release_args, vars) do
+  defp component!(name, env, release_args, vars, uis) do
     root = File.cwd!()
     dir = Path.join([root, "_build", "imm", name])
     plan_file = Path.join(dir, "plan.term")
@@ -64,6 +95,7 @@ defmodule Mix.Tasks.Imm.Release do
     # postgrex), so another package set starts from a clean build
     if previous && previous.packages != plan.packages, do: File.rm_rf!(Path.join([dir, "_build", env]))
     src = Workspace.build!(root, dir, plan)
+    put_uis!(root, src, uis)
 
     # "," is no package: Windows drops an empty variable
     packages = if plan.packages == [], do: ",", else: Enum.join(plan.packages, ",")
