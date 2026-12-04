@@ -25,7 +25,7 @@ worker runs on the server today and as a minimal cloud job tomorrow, from the sa
 Add this to the umbrella's root `mix.exs`:
 
 ```elixir
-defp deps, do: [{:imm_release_manager, github: "Macioa/imm_release_manager"}]
+defp deps, do: [{:imm_release_manager, github: "Macioa/imm_release_manager", tag: "v0.0.2"}]
 defp aliases, do: [release: "imm.release"]
 ```
 
@@ -46,6 +46,17 @@ config :imm_release_manager,
 use these names. The list is optional. Without it, every umbrella app no other one
 depends on is a component, named without the prefix all apps share (`market_orders` is
 `orders`).
+
+A database is an umbrella app holding a repo, declared with what it can do:
+
+```elixir
+    auth_db: {:market_auth_db, db: []},
+    events_db: {:market_events_db, db: [:time_series]},
+    vec_db: {:market_vec_db, db: [:vector]}
+```
+
+It is a component like the others. `ImmReleaseManager.dbs()` lists them as `{name, app, aspects}`, and
+`ImmReleaseManager.dbs(:vector)` only those with that aspect.
 
 The library works out the rest:
 

@@ -22,4 +22,12 @@ defmodule ImmReleaseManager do
 
   defp mix_active?(name, names),
     do: names |> String.split([",", " "], trim: true) |> Enum.any?(&(Selection.matches?(name, &1) or to_string(name) == &1))
+
+  @doc """
+  The declared databases, `{name, app, aspects}`. With an aspect, only those that have
+  it: `dbs(:vector)`. Queues and adapters find their database here.
+  """
+  def dbs(aspect \\ nil)
+  def dbs(nil), do: ImmReleaseManager.Umbrella.dbs()
+  def dbs(aspect), do: Enum.filter(dbs(), fn {_, _, aspects} -> aspect in aspects end)
 end

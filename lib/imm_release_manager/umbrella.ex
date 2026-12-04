@@ -41,8 +41,22 @@ defmodule ImmReleaseManager.Umbrella do
         Mix.raise("Component #{name} names #{inspect(app)}, which is not an umbrella app or UI: #{inspect(Map.keys(apps) ++ Ui.apps())}")
   end
 
-  @doc "`config :imm_release_manager, components:`, `[]` when not declared."
-  def declared, do: Application.get_env(:imm_release_manager, :components, [])
+  @doc """
+  `config :imm_release_manager, components:` as `{name, app}`, `[]` when not declared.
+  A database is declared `name: {:app, db: aspects}`; it is a component like any other.
+  """
+  def declared(config \\ config()), do: Enum.map(config, &entry/1) |> Enum.map(fn {name, app, _} -> {name, app} end)
+
+  @doc "The declared databases, `{name, app, aspects}`: `aspects` such as `[:time_series, :vector]`, `[]` for a plain one."
+  def dbs(config \\ config()), do: for({name, app, {:db, aspects}} <- Enum.map(config, &entry/1), do: {name, app, aspects})
+
+  defp config, do: Application.get_env(:imm_release_manager, :components, [])
+
+  defp entry({name, {app, opts}}) when is_list(opts), do: {name, app, kind(opts[:db])}
+  defp entry({name, app}), do: {name, app, :app}
+
+  defp kind(nil), do: :app
+  defp kind(aspects), do: {:db, aspects}
 
   @doc "The shared umbrella apps the components need, through every level."
   def shared(apps, components), do: components |> Enum.flat_map(&needs(apps, &1)) |> Enum.uniq() |> Kernel.--(components)
