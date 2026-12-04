@@ -4,7 +4,7 @@ defmodule ImmReleaseManager.MixProject do
   def project do
     [
       app: :imm_release_manager,
-      version: "0.0.2",
+      version: "0.0.3",
       elixir: "~> 1.18",
       deps: [],
       aliases: [test: "test --exclude integration"]
