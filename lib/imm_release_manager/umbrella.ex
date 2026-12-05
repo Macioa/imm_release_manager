@@ -44,15 +44,23 @@ defmodule ImmReleaseManager.Umbrella do
   @doc """
   `config :imm_release_manager, components:` as `{name, app}`, `[]` when not declared.
   A database is declared `name: {:app, db: aspects}`; it is a component like any other.
+  A mobile app (`name: {:app, mobile: targets}`) is left out: it is never built by mix.
   """
-  def declared(config \\ config()), do: Enum.map(config, &entry/1) |> Enum.map(fn {name, app, _} -> {name, app} end)
+  def declared(config \\ config()),
+    do: for({name, app, kind} <- Enum.map(config, &entry/1), kind != :mobile, do: {name, app})
+
+  @doc """
+  The declared mobile apps, `{name, app, targets}`: `name: {:app, mobile: [:android, :ios]}`.
+  They are listed with the components, but each is compiled for Android or iOS on its own.
+  """
+  def mobiles(config \\ config()), do: for({name, {app, opts}} <- config, is_list(opts), opts[:mobile], do: {name, app, opts[:mobile]})
 
   @doc "The declared databases, `{name, app, aspects}`: `aspects` such as `[:time_series, :vector]`, `[]` for a plain one."
   def dbs(config \\ config()), do: for({name, app, {:db, aspects}} <- Enum.map(config, &entry/1), do: {name, app, aspects})
 
   defp config, do: Application.get_env(:imm_release_manager, :components, [])
 
-  defp entry({name, {app, opts}}) when is_list(opts), do: {name, app, kind(opts[:db])}
+  defp entry({name, {app, opts}}) when is_list(opts), do: {name, app, if(opts[:mobile], do: :mobile, else: kind(opts[:db]))}
   defp entry({name, app}), do: {name, app, :app}
 
   defp kind(nil), do: :app

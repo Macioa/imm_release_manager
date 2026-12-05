@@ -58,6 +58,16 @@ A database is an umbrella app holding a repo, declared with what it can do:
 It is a component like the others. `ImmReleaseManager.dbs()` lists them as `{name, app, aspects}`, and
 `ImmReleaseManager.dbs(:vector)` only those with that aspect.
 
+A mobile app (React Native, not an umbrella app) is listed with the components too:
+
+```elixir
+    mobile: {:market_mobile, mobile: [:android, :ios]}
+```
+
+It is no mix component: `mix phx.server` and `mix release` leave it out, and naming it
+(`mix release -- web mobile`) is an error. It is compiled for Android or iOS on its own.
+`ImmReleaseManager.Umbrella.mobiles()` lists them as `{name, app, targets}`.
+
 The library works out the rest:
 
 | What | How |

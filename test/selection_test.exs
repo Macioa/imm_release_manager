@@ -51,6 +51,15 @@ defmodule ImmReleaseManager.SelectionTest do
     assert Umbrella.dbs(config) == [{:auth_db, :shop_auth_db, []}, {:vec_db, :shop_vec_db, [:vector, :time_series]}]
   end
 
+  test "a mobile app is declared {app, mobile: targets} and is no mix component" do
+    apps = %{shop: [], shop_web: [:shop]}
+    config = [web: :shop_web, mobile: {:shop_mobile, mobile: [:android, :ios]}]
+    assert Umbrella.declared(config) == [web: :shop_web]
+    assert Umbrella.components(apps, Umbrella.declared(config)) == [:shop_web]
+    assert Umbrella.mobiles(config) == [{:mobile, :shop_mobile, [:android, :ios]}]
+    assert Umbrella.dbs(config) == []
+  end
+
   test "a declared component must be an umbrella app" do
     assert_raise Mix.Error, ~r/Component api names :shop_api9/, fn -> Umbrella.components(%{shop: []}, api: :shop_api9) end
   end
