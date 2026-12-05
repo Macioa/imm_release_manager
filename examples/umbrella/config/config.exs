@@ -17,7 +17,8 @@ config :imm_release_manager,
     worker_a: :shop_worker_a,
     worker_b: :shop_worker_b,
     worker_db: :shop_worker_db,
-    ui: :shop_ui
+    ui: :shop_ui,
+    ledger_db: {:shop_ledger, db: []}
   ]
 
 # Each app's packages: a component's release build compiles only the ones its code reaches

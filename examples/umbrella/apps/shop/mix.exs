@@ -36,6 +36,7 @@ defmodule Shop.MixProject do
   # Type `mix help deps` for examples and options.
   defp deps do
     [
+      {:shop_ledger, in_umbrella: true},
       {:imm_dep_manager, github: "Macioa/imm_dep_manager"}
     ]
   end

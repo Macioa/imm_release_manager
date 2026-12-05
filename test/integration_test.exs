@@ -58,6 +58,13 @@ defmodule ImmReleaseManager.IntegrationTest do
       assert user_packages("worker_b") == ["imm_dep_manager", "imm_release_manager", "shop_worker_b"]
     end
 
+    test "a database app api1 never reaches is in its release without code or an Application to start" do
+      [app_file] = Path.wildcard(Path.join(@root, "_build/prod-api1/rel/api1/lib/shop_ledger-*/ebin/shop_ledger.app"))
+      {:ok, [{:application, :shop_ledger, props}]} = :file.consult(String.to_charlist(app_file))
+      assert props[:modules] == []
+      refute Keyword.has_key?(props, :mod)
+    end
+
     test "the server holds everything" do
       assert MapSet.subset?(MapSet.new(@phoenix ++ @http ++ ["jason", "nimble_totp"]), MapSet.new(packages("server")))
       assert "Shop.Unused" in shared_modules("server")
