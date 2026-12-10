@@ -57,4 +57,22 @@ defmodule ImmReleaseManager.DbTest do
       Db.config("APP_AUTH", [required: [:hostname]], %{})
     end
   end
+
+  test "SSL_CA as a path turns SSL on with certificate checks" do
+    env = %{"DATABASE_SSL_CA" => "/etc/ssl/db-ca.pem"}
+    assert Db.config("APP_AUTH", [], env)[:ssl] == [verify: :verify_peer, cacertfile: "/etc/ssl/db-ca.pem"]
+  end
+
+  test "SSL_CA as PEM text, as a secrets store holds it, becomes cacerts" do
+    %{cert: der} = :public_key.pkix_test_root_cert(~c"test-ca", [])
+    pem = :public_key.pem_encode([{:Certificate, der, :not_encrypted}])
+    assert Db.config("APP_AUTH", [], %{"APP_AUTH_DATABASE_SSL_CA" => pem})[:ssl][:cacerts] |> hd() == der
+  end
+
+  test "a database's own SSL_CA wins; SSL=false still turns SSL off" do
+    env = %{"DATABASE_SSL_CA" => "/shared.pem", "APP_AUTH_DATABASE_SSL_CA" => "/auth.pem"}
+    assert Db.config("APP_AUTH", [], env)[:ssl][:cacertfile] == "/auth.pem"
+    assert Db.config("APP_EVENTS", [], env)[:ssl][:cacertfile] == "/shared.pem"
+    assert Db.config("APP_AUTH", [], Map.put(env, "APP_AUTH_DATABASE_SSL", "false"))[:ssl] == false
+  end
 end

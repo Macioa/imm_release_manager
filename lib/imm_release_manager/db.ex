@@ -9,6 +9,10 @@ defmodule ImmReleaseManager.Db do
   setting, so databases on one server stay separate databases.
 
       config :my_app_auth_db, MyApp.AuthRepo, ImmReleaseManager.Db.config("MY_APP_AUTH")
+
+  `SSL_CA` trusts a CA for the server certificate (managed databases sign with their own):
+  a PEM file path or the PEM text itself, so a secrets store can hold it. It turns SSL on
+  with certificate checks, unless `SSL` is false.
   """
 
   # Option suffix => repo key
@@ -41,6 +45,7 @@ defmodule ImmReleaseManager.Db do
       [global_url(env), global_options(env), own_url(prefix, env), own_options(prefix, env)]
       |> Enum.reduce([], &Keyword.merge(&2, &1))
       |> Keyword.drop(skip)
+      |> with_ca(ca(prefix, env))
 
     Enum.each(Keyword.get(opts, :required, []), &require!(resolved, &1, prefix))
     resolved
@@ -56,6 +61,24 @@ defmodule ImmReleaseManager.Db do
   defp global_options(env), do: env |> options("") |> Keyword.drop(@own_only)
   defp own_url(prefix, env), do: url(env, prefix)
   defp own_options(prefix, env), do: options(env, prefix)
+
+  # The database's own CA wins over the shared one
+  defp ca(prefix, env),
+    do: present(env[var(prefix, "SSL_CA")]) || present(env[var("", "SSL_CA")])
+
+  defp with_ca(resolved, nil), do: resolved
+
+  defp with_ca(resolved, ca) do
+    case resolved[:ssl] do
+      false -> resolved
+      _on_or_unset -> Keyword.put(resolved, :ssl, [verify: :verify_peer] ++ ca_option(ca))
+    end
+  end
+
+  defp ca_option("-----BEGIN" <> _ = pem),
+    do: [cacerts: for({:Certificate, der, _} <- :public_key.pem_decode(pem), do: der)]
+
+  defp ca_option(path), do: [cacertfile: path]
 
   defp options(env, prefix),
     do: Enum.flat_map(@options, fn {key, suffix} -> option(key, present(env[var(prefix, suffix)])) end)
