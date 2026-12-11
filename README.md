@@ -139,6 +139,29 @@ config :imm_release_manager, burrito: [targets: [linux: [os: :linux, cpu: :x86_6
 
 Every release is then wrapped by Burrito. Burrito needs `zig` and `xz` on the build machine.
 
+## Queues: ownership and `process_on` (imm_queue)
+
+`ImmReleaseManager.Queues.ownership(apps \\ Umbrella.apps(), releases \\ nil, ids \\ <queues_and_streams ids>)`
+answers which releases include each channel's app (`<prefix>_<id>_queue`, `_pubsub` or `_logstream`):
+
+```elixir
+%{"orders" => %{app: :shop_orders_queue, owner: "queue", publishers: ["web", "queue", "worker"]}}
+```
+
+`releases` is `[{name, [component app]}]`; by default each component is its own release. Every
+release that includes the app may publish. The owner (which creates the cloud queue) is the release
+whose component is the app itself, else the first release that includes it. From the shell:
+
+```bash
+mix imm.release.queues                                  # each component alone
+mix imm.release.queues web=web,orders_queue worker=order_worker
+# {"orders":{"app":"shop_orders_queue","owner":"web","publishers":["web","worker"]}}
+```
+
+`config :imm_queue, process_on: [orders: :lambda]` moves a channel's consumers to a function. imm_queue
+skips them at boot; a component build also drops a shared app's children whose module is one of that
+channel's workers (`Queues.function_workers/2`, `Children.drop/2`).
+
 ## More
 
 - [How it works](docs/how_it_works.md)

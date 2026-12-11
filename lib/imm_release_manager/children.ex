@@ -8,6 +8,13 @@ defmodule ImmReleaseManager.Children do
   @doc "The children whose module is in `kept`."
   def keep(children, kept), do: Enum.filter(children, &(module(&1) in kept))
 
+  @doc """
+  `children` without those whose module is in `dropped`: a function `process_on` channel's
+  worker modules, when a shared app lists them as children. imm_queue skips its own consumers.
+  """
+  def drop(children, []), do: children
+  def drop(children, dropped), do: Enum.reject(children, &(module(&1) in dropped))
+
   @doc "The module a child spec starts: `Mod`, `{Mod, arg}` or `%{start: {Mod, _, _}}`."
   def module({module, _arg}) when is_atom(module), do: module
   def module(%{start: {module, _, _}}), do: module

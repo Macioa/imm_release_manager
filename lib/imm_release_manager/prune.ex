@@ -8,7 +8,7 @@ defmodule ImmReleaseManager.Prune do
   A shared Application child is kept when kept code or the components' config names one
   of the modules in its spec: `Shop.Repo`, or `Shop.PubSub` in `{Phoenix.PubSub, name: Shop.PubSub}`.
   """
-  alias ImmReleaseManager.{Children, Index, Packages, Shake}
+  alias ImmReleaseManager.{Children, Index, Packages, Queues, Shake}
 
   @doc """
   What the components reach, without changing the build:
@@ -24,6 +24,8 @@ defmodule ImmReleaseManager.Prune do
     starts = for app <- shared, module = apps[app].mod, module != nil, do: {app, module, Children.of(module)}
     # This library starts the components, so it is in every release
     {kept, included, children} = settle(index, apps, [:imm_release_manager | components], config, starts, MapSet.new())
+    # A channel on a function (`process_on: [orders: :lambda]`) consumes there, not in this release
+    children = Children.drop(children, Queues.function_workers())
     %{apps: apps, index: index, kept: kept, included: included, children: children, starts: starts}
   end
 
