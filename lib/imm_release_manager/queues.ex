@@ -62,6 +62,28 @@ defmodule ImmReleaseManager.Queues do
         do: worker_module(worker)
   end
 
+  @doc "The function platforms of the workers among `modules`: `[:cloud_run]`."
+  def platforms(modules, channels \\ channels(), process_on \\ process_on()) do
+    for(
+      channel <- channels,
+      platform = Map.get(process_on, to_string(channel[:id]), :server),
+      platform != :server,
+      Enum.any?(List.wrap(channel[:workers]), &(worker_module(&1) in modules)),
+      uniq: true,
+      do: platform
+    )
+  end
+
+  @doc """
+  The optional packages imm_queue needs in a release holding `modules`: its handlers', and those of
+  the functions its workers run as (an HTTP server on Cloud Run). `[]` for an imm_queue that can't tell.
+  """
+  def packages(modules, compiled \\ ImmQueue.Compiled) do
+    if Code.ensure_loaded?(compiled) and function_exported?(compiled, :packages, 1),
+      do: compiled.packages(platforms(modules)),
+      else: []
+  end
+
   defp worker_module(module) when is_atom(module), do: module
   defp worker_module(opts) when is_list(opts), do: opts[:module]
 end

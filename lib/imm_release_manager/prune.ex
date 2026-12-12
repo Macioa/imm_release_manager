@@ -18,6 +18,7 @@ defmodule ImmReleaseManager.Prune do
     all = components ++ shared ++ dep_apps
     # imm_dep_manager declares every package the app may use: what it requires counts for nothing
     apps = all |> Index.apps(shared, components ++ shared) |> pass_through(:imm_dep_manager, Packages.by_app())
+    apps = declare_queue_packages(apps, components ++ shared)
     index = Index.modules(all)
     # Modules config/runtime.exs calls run at every boot, so they count as named
     config = components |> Enum.flat_map(&module_config/1) |> atoms() |> MapSet.new() |> MapSet.union(MapSet.new(runtime_calls))
@@ -30,6 +31,14 @@ defmodule ImmReleaseManager.Prune do
     children = Children.drop(children, Queues.function_workers())
     %{apps: apps, index: index, kept: kept, included: included, children: children, starts: starts}
   end
+
+  # The queue config, not an app, asks for imm_queue's optional packages
+  defp declare_queue_packages(%{imm_queue: info} = apps, umbrella) do
+    packages = umbrella |> Enum.flat_map(&apps[&1].modules) |> Queues.packages()
+    Map.put(apps, :imm_queue, Map.put(info, :declares, Map.get(info, :declares, []) ++ packages))
+  end
+
+  defp declare_queue_packages(apps, _umbrella), do: apps
 
   # Packages grouped by app: each app declares its own (ecto_sql naming the core's postgrex).
   # One list: every package counts as declared.

@@ -55,6 +55,27 @@ defmodule ImmReleaseManager.QueuesTest do
     assert Queues.function_workers(channels, Queues.process_on([])) == []
   end
 
+  test "platforms: the functions of the workers a release holds" do
+    channels = [
+      [id: "orders", type: :queue, workers: [Shop.OrderWorker]],
+      [id: "emails", type: :queue, workers: [[module: Shop.EmailWorker, id: "email"]]]
+    ]
+
+    process_on = Queues.process_on(orders: :lambda, emails: :cloud_run)
+    assert Queues.platforms([Shop.EmailWorker, Shop.Web], channels, process_on) == [:cloud_run]
+    assert Queues.platforms([Shop.Web], channels, process_on) == []
+    assert Queues.platforms([Shop.EmailWorker], channels, %{}) == []
+  end
+
+  defmodule Compiled do
+    def packages(platforms), do: [:req | platforms]
+  end
+
+  test "packages: what imm_queue asks for, nothing from one that can't tell" do
+    assert Queues.packages([], Compiled) == [:req]
+    assert Queues.packages([], Not.Loaded) == []
+  end
+
   test "a shared app's children lose a function channel's consumers, and keep the rest" do
     children = [Shop.Repo, {Shop.OrderWorker, []}, %{id: :x, start: {Shop.EventWorker, :start_link, []}}, ImmQueue]
     assert Children.drop(children, [Shop.OrderWorker, Shop.EventWorker]) == [Shop.Repo, ImmQueue]
