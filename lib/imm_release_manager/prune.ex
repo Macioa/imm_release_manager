@@ -21,7 +21,9 @@ defmodule ImmReleaseManager.Prune do
     index = Index.modules(all)
     # Modules config/runtime.exs calls run at every boot, so they count as named
     config = components |> Enum.flat_map(&module_config/1) |> atoms() |> MapSet.new() |> MapSet.union(MapSet.new(runtime_calls))
-    starts = for app <- shared, module = apps[app].mod, module != nil, do: {app, module, Children.of(module)}
+    # A shared app the components never reach is in the workspace without its code (a database
+    # the component does not use): its .app still names an Application module it does not hold
+    starts = for app <- shared, module = apps[app].mod, module in apps[app].modules, do: {app, module, Children.of(module)}
     # This library starts the components, so it is in every release
     {kept, included, children} = settle(index, apps, [:imm_release_manager | components], config, starts, MapSet.new())
     # A channel on a function (`process_on: [orders: :lambda]`) consumes there, not in this release
@@ -161,7 +163,15 @@ defmodule ImmReleaseManager.Prune do
   defp rewrite_app_file(app, modules, dropped_packages) do
     path = Path.join(ebin(app), "#{app}.app")
     {:ok, [{:application, ^app, props}]} = :file.consult(path)
-    props = props |> Keyword.put(:modules, modules) |> Keyword.update!(:applications, &(&1 -- dropped_packages))
+    props = props |> Keyword.put(:modules, modules) |> Keyword.update!(:applications, &(&1 -- dropped_packages)) |> without_missing_mod(modules)
     File.write!(path, :io_lib.format(~c"~p.~n", [{:application, app, props}]))
+  end
+
+  # An app without its Application module starts as a library app, so the release can boot it
+  defp without_missing_mod(props, modules) do
+    case props[:mod] do
+      {module, _} -> if module in modules, do: props, else: Keyword.delete(props, :mod)
+      _ -> props
+    end
   end
 end

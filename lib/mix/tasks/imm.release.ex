@@ -28,6 +28,7 @@ defmodule Mix.Tasks.Imm.Release do
     # UIs (apps/*_ui) are named like the rest: my_app_admin_ui is admin_ui
     all_apps = Map.keys(apps) ++ Ui.apps()
     components = Umbrella.components(apps)
+    Enum.each(names, &not_mobile!/1)
     release_args = opts |> Keyword.delete(:each) |> OptionParser.to_argv()
 
     targets(components, all_apps, names, opts[:each])
@@ -52,6 +53,19 @@ defmodule Mix.Tasks.Imm.Release do
       {:component, [_ | _], [], _} -> ssr!(uis, name, env, all_apps)
       {:component, [_ | _], _, false} -> Mix.raise(ui_without_web(selected, all_apps))
       {:component, _, _, _} -> component!(name, env, release_args, vars, uis, all_apps)
+    end
+  end
+
+  # A mobile app is compiled for Android or iOS on its own, never in a mix release
+  defp not_mobile!(name) do
+    case Enum.find(Umbrella.mobiles(), fn {short, app, _} -> name in [Atom.to_string(short), Atom.to_string(app)] end) do
+      nil ->
+        :ok
+
+      {short, _, _} ->
+        Mix.raise(
+          "imm.release: #{short} is a mobile app. Build it on its own for android or ios (immutable -release <env> #{short} android), never with mix release."
+        )
     end
   end
 

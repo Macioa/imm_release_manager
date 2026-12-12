@@ -41,6 +41,25 @@ defmodule ImmReleaseManager.SelectionTest do
     refute Selection.matches?(:shop_web, "worker", declared)
   end
 
+  test "a database is declared {app, db: aspects} and is a component like any other" do
+    apps = %{shop: [], shop_web: [:shop], shop_auth_db: [], shop_vec_db: []}
+    config = [web: :shop_web, auth_db: {:shop_auth_db, db: []}, vec_db: {:shop_vec_db, db: [:vector, :time_series]}]
+    declared = Umbrella.declared(config)
+    assert declared == [web: :shop_web, auth_db: :shop_auth_db, vec_db: :shop_vec_db]
+    assert Umbrella.components(apps, declared) == [:shop_web, :shop_auth_db, :shop_vec_db]
+    assert Selection.matches?(:shop_auth_db, "auth_db", declared)
+    assert Umbrella.dbs(config) == [{:auth_db, :shop_auth_db, []}, {:vec_db, :shop_vec_db, [:vector, :time_series]}]
+  end
+
+  test "a mobile app is declared {app, mobile: targets} and is no mix component" do
+    apps = %{shop: [], shop_web: [:shop]}
+    config = [web: :shop_web, mobile: {:shop_mobile, mobile: [:android, :ios]}]
+    assert Umbrella.declared(config) == [web: :shop_web]
+    assert Umbrella.components(apps, Umbrella.declared(config)) == [:shop_web]
+    assert Umbrella.mobiles(config) == [{:mobile, :shop_mobile, [:android, :ios]}]
+    assert Umbrella.dbs(config) == []
+  end
+
   test "a declared component must be an umbrella app" do
     assert_raise Mix.Error, ~r/Component api names :shop_api9/, fn -> Umbrella.components(%{shop: []}, api: :shop_api9) end
   end

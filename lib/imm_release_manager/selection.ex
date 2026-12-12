@@ -21,7 +21,7 @@ defmodule ImmReleaseManager.Selection do
   end
 
   @doc "The app is named by its app name, a name ending it (`api1`), or its declared component name."
-  def matches?(app, name, declared \\ Application.get_env(:imm_release_manager, :components, [])) do
+  def matches?(app, name, declared \\ ImmReleaseManager.Umbrella.declared()) do
     name = to_string(name)
 
     Atom.to_string(app) == name or String.ends_with?(Atom.to_string(app), "_#{name}") or
