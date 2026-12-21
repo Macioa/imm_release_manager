@@ -7,8 +7,9 @@ defmodule ImmReleaseManager.Prune do
 
   A shared Application child is kept when kept code or the components' config names one
   of the modules in its spec: `Shop.Repo`, or `Shop.PubSub` in `{Phoenix.PubSub, name: Shop.PubSub}`.
+  Clustering children are kept too, unless the component is standalone (`ImmReleaseManager.Cluster`).
   """
-  alias ImmReleaseManager.{Children, Index, Packages, Queues, Shake}
+  alias ImmReleaseManager.{Children, Cluster, Index, Packages, Queues, Shake}
 
   @doc """
   What the components reach, without changing the build:
@@ -93,8 +94,10 @@ defmodule ImmReleaseManager.Prune do
     # A child is kept when the components' own code or config names it, not a package
     named = index |> Shake.named_by_umbrella(apps, kept) |> MapSet.union(config)
 
-    children =
-      for {app, _, {:ok, all}} <- starts, app in included, child <- all, Enum.any?(aliases(child), &MapSet.member?(named, &1)), do: child
+    # Clustering children are named by nothing, but join this component's nodes to the others
+    started = for {app, _, {:ok, all}} <- starts, app in included, child <- all, do: child
+    clustering = Cluster.children(started, components -- [:imm_release_manager], index)
+    children = Enum.filter(started, &(&1 in clustering or Enum.any?(aliases(&1), fn alias -> MapSet.member?(named, alias) end)))
 
     # An Application module whose children cannot be read keeps everything it names
     unread = for {app, module, :error} <- starts, app in included, ref <- index[module].refs, do: ref
@@ -172,7 +175,10 @@ defmodule ImmReleaseManager.Prune do
   defp rewrite_app_file(app, modules, dropped_packages) do
     path = Path.join(ebin(app), "#{app}.app")
     {:ok, [{:application, ^app, props}]} = :file.consult(path)
-    props = props |> Keyword.put(:modules, modules) |> Keyword.update!(:applications, &(&1 -- dropped_packages)) |> without_missing_mod(modules)
+
+    props =
+      props |> Keyword.put(:modules, modules) |> Keyword.update!(:applications, &(&1 -- dropped_packages)) |> without_missing_mod(modules)
+
     File.write!(path, :io_lib.format(~c"~p.~n", [{:application, app, props}]))
   end
 
