@@ -31,16 +31,37 @@ defmodule Mix.Tasks.Imm.Release do
     Enum.each(names, &not_mobile!/1)
     release_args = opts |> Keyword.delete(:each) |> OptionParser.to_argv()
 
-    targets(components, all_apps, names, opts[:each])
-    |> Enum.each(&build(&1, all_apps, release_args))
+    targets = targets(components, all_apps, names, opts[:each])
+    plan_all!(targets, all_apps)
+    Enum.each(targets, &build(&1, all_apps, release_args))
   end
+
+  # One full build plans every component, so it compiles once however many there are. Each plan
+  # is written as plan.next.term: component! moves it into place once its workspace matches it,
+  # so a run that stops before a component leaves that component's last built plan in place.
+  defp plan_all!(targets, all_apps) do
+    root = File.cwd!()
+
+    planned =
+      for {:component, selected} <- targets,
+          otp = Enum.reject(selected, &Ui.ui?/1),
+          otp != [],
+          do: {release_name(:component, selected, all_apps), otp}
+
+    args = Enum.map_join(planned, " ", fn {name, otp} -> "#{next_plan_file(root, name)}=#{Enum.join(otp, ",")}" end)
+    if planned != [], do: run!(root, "mix do deps.loadpaths --no-listeners + imm.release.plan #{args}", [{"MIX_ENV", env()}], "plan")
+  end
+
+  defp env, do: System.get_env("MIX_ENV") || "prod"
+  defp plan_file(root, name), do: Path.join([root, "_build", "imm", name, "plan.term"])
+  defp next_plan_file(root, name), do: Path.join([root, "_build", "imm", name, "plan.next.term"])
 
   defp targets(components, _all_apps, _names, true), do: Enum.map(components, &{:component, [&1]})
   defp targets(components, _all_apps, [], _each), do: [{:server, components}]
   defp targets(components, all_apps, names, _each), do: [{:component, Enum.map(names, &Umbrella.find!(components, all_apps, &1))}]
 
   defp build({kind, selected}, all_apps, release_args) do
-    env = System.get_env("MIX_ENV") || "prod"
+    env = env()
     name = release_name(kind, selected, all_apps)
     Mix.shell().info("imm.release: #{name} with #{inspect(selected)} (MIX_ENV=#{env})")
     {uis, otp} = Enum.split_with(selected, &Ui.ui?/1)
@@ -94,20 +115,18 @@ defmodule Mix.Tasks.Imm.Release do
     end)
   end
 
-  # 1. The full build plans the component: its shared sources and the packages it reaches.
+  # 1. The full build planned the component (plan_all!): its shared sources and the packages it reaches.
   # 2. Its workspace holds only those, and imm_dep_manager declares only those packages,
   #    so the component's build fetches and compiles nothing else.
   defp component!(name, env, release_args, vars, uis, all_apps) do
     root = File.cwd!()
     dir = Path.join([root, "_build", "imm", name])
-    plan_file = Path.join(dir, "plan.term")
-
-    previous = read_plan(plan_file)
-    run!(root, "mix do deps.loadpaths --no-listeners + imm.release.plan #{plan_file}", vars, name)
-    plan = read_plan(plan_file)
+    previous = read_plan(plan_file(root, name))
+    plan = read_plan(next_plan_file(root, name))
     # A package compiles against the optional ones present (ecto_sql's Postgres adapter needs
     # postgrex), so another package set starts from a clean build
     if previous && previous.packages != plan.packages, do: File.rm_rf!(Path.join([dir, "_build", env]))
+    File.rename!(next_plan_file(root, name), plan_file(root, name))
     src = Workspace.build!(root, dir, plan)
     put_uis!(root, src, uis, all_apps)
 

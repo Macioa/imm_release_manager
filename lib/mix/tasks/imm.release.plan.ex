@@ -1,19 +1,35 @@
 defmodule Mix.Tasks.Imm.Release.Plan do
   @moduledoc false
-  # Runs in the full build. Writes what one component build needs: its apps, the shared
-  # source files and the packages its code reaches.
+  # Runs in the full build. Writes what each component build needs: its apps, the shared
+  # source files and the packages its code reaches. One compile plans every component:
+  #
+  #     mix imm.release.plan _build/imm/api1/plan.term=my_app_api1 _build/imm/worker/plan.term=my_app_worker
+  #
+  # A bare `out` plans IMM_RELEASE_COMPONENTS.
   use Mix.Task
   alias ImmReleaseManager.{Index, Packages, Prune, Umbrella, Workspace}
 
   @impl true
-  def run([out]) do
+  def run(targets) do
+    Mix.Task.run("compile", [])
+    Enum.each(targets, &(&1 |> target() |> plan!()))
+  end
+
+  defp target(arg) do
+    case String.split(arg, "=", parts: 2) do
+      [out, components] -> {out, atoms(components)}
+      [out] -> {out, "IMM_RELEASE_COMPONENTS" |> System.fetch_env!() |> atoms()}
+    end
+  end
+
+  defp atoms(names), do: names |> String.split(",") |> Enum.map(&String.to_atom/1)
+
+  defp plan!({out, components}) do
     apps = Umbrella.apps()
-    components = "IMM_RELEASE_COMPONENTS" |> System.fetch_env!() |> String.split(",") |> Enum.map(&String.to_atom/1)
     shared = Umbrella.shared(apps, components)
     dep_apps = Mix.Project.deps_paths() |> Map.keys() |> Kernel.--(Map.keys(apps))
     root = File.cwd!()
 
-    Mix.Task.run("compile", [])
     %{index: index, kept: kept, included: included} = Prune.analyze(components, shared, dep_apps)
 
     # Shared files: those of the kept modules, plus what they need to compile
