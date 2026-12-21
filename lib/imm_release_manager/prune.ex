@@ -96,7 +96,8 @@ defmodule ImmReleaseManager.Prune do
 
     # Clustering children are named by nothing, but join this component's nodes to the others
     started = for {app, _, {:ok, all}} <- starts, app in included, child <- all, do: child
-    clustering = Cluster.children(started, components -- [:imm_release_manager], index)
+    umbrella = for {_app, %{umbrella: true, modules: modules}} <- apps, module <- modules, into: MapSet.new(), do: module
+    clustering = Cluster.children(started, components -- [:imm_release_manager], index, umbrella)
     children = Enum.filter(started, &(&1 in clustering or Enum.any?(aliases(&1), fn alias -> MapSet.member?(named, alias) end)))
 
     # An Application module whose children cannot be read keeps everything it names
