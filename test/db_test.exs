@@ -69,6 +69,15 @@ defmodule ImmReleaseManager.DbTest do
     assert Db.config("APP_AUTH", [], %{"APP_AUTH_DATABASE_SSL_CA" => pem})[:ssl][:cacerts] |> hd() == der
   end
 
+  test "SSL_VERIFY_HOST=false checks the CA alone, and does nothing without one" do
+    env = %{"DATABASE_SSL_CA" => "/ca.pem", "DATABASE_SSL_VERIFY_HOST" => "false"}
+    checked = [verify: :verify_peer, cacertfile: "/ca.pem"]
+
+    assert Db.config("APP", [], env)[:ssl] == checked ++ [server_name_indication: :disable]
+    assert Db.config("APP", [], Map.put(env, "APP_DATABASE_SSL_VERIFY_HOST", "true"))[:ssl] == checked
+    assert Db.config("APP", [], %{"DATABASE_SSL" => "true", "DATABASE_SSL_VERIFY_HOST" => "false"})[:ssl] == true
+  end
+
   test "a database's own SSL_CA wins; SSL=false still turns SSL off" do
     env = %{"DATABASE_SSL_CA" => "/shared.pem", "APP_AUTH_DATABASE_SSL_CA" => "/auth.pem"}
     assert Db.config("APP_AUTH", [], env)[:ssl][:cacertfile] == "/auth.pem"
