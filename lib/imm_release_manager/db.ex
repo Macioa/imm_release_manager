@@ -13,6 +13,10 @@ defmodule ImmReleaseManager.Db do
   `SSL_CA` trusts a CA for the server certificate (managed databases sign with their own):
   a PEM file path or the PEM text itself, so a secrets store can hold it. It turns SSL on
   with certificate checks, unless `SSL` is false.
+
+  `SSL_VERIFY_HOST=false` keeps the CA check and skips the host name (Postgres's `verify-ca`),
+  for a server whose certificate does not name its address, such as Cloud SQL's. It is read only
+  with an `SSL_CA`: without one, any public certificate would pass.
   """
 
   # Option suffix => repo key
@@ -45,7 +49,7 @@ defmodule ImmReleaseManager.Db do
       [global_url(env), global_options(env), own_url(prefix, env), own_options(prefix, env)]
       |> Enum.reduce([], &Keyword.merge(&2, &1))
       |> Keyword.drop(skip)
-      |> with_ca(ca(prefix, env))
+      |> with_ca(ca(prefix, env), verify_host?(prefix, env))
 
     Enum.each(Keyword.get(opts, :required, []), &require!(resolved, &1, prefix))
     resolved
@@ -62,18 +66,26 @@ defmodule ImmReleaseManager.Db do
   defp own_url(prefix, env), do: url(env, prefix)
   defp own_options(prefix, env), do: options(env, prefix)
 
-  # The database's own CA wins over the shared one
-  defp ca(prefix, env),
-    do: present(env[var(prefix, "SSL_CA")]) || present(env[var("", "SSL_CA")])
+  # The database's own setting wins over the shared one
+  defp own_or_shared(prefix, env, suffix),
+    do: present(env[var(prefix, suffix)]) || present(env[var("", suffix)])
 
-  defp with_ca(resolved, nil), do: resolved
+  defp ca(prefix, env), do: own_or_shared(prefix, env, "SSL_CA")
 
-  defp with_ca(resolved, ca) do
+  defp verify_host?(prefix, env),
+    do: prefix |> own_or_shared(env, "SSL_VERIFY_HOST") |> Kernel.||("true") |> truthy?()
+
+  defp with_ca(resolved, nil, _verify_host?), do: resolved
+
+  defp with_ca(resolved, ca, verify_host?) do
     case resolved[:ssl] do
       false -> resolved
-      _on_or_unset -> Keyword.put(resolved, :ssl, [verify: :verify_peer] ++ ca_option(ca))
+      _on_or_unset -> Keyword.put(resolved, :ssl, [verify: :verify_peer] ++ ca_option(ca) ++ host_option(verify_host?))
     end
   end
+
+  defp host_option(true), do: []
+  defp host_option(false), do: [server_name_indication: :disable]
 
   defp ca_option("-----BEGIN" <> _ = pem),
     do: [cacerts: for({:Certificate, der, _} <- :public_key.pem_decode(pem), do: der)]
